@@ -10,7 +10,7 @@ from sklearn.model_selection import (KFold, StratifiedKFold, cross_val_score, cr
 from scipy.special import expit
 from sklearn.model_selection import train_test_split
 from autograd import grad, elementwise_grad
-
+from autograd.scipy.special import expit
 """
 Function gotten from Project 2
 Tweaked to fit this problem
@@ -115,11 +115,18 @@ def softmax_prime(z):
     s = softmax_vec(z)
     return np.diag(s) - np.outer(s, s)
 
+def tanh(z):
+    return np.tanh(z)
+
+def tanh_prime(z):
+    return 1-(np.tanh(z)**2)
+
 ACTIVATIONS = {"sigmoid": (sigmoid, sigmoid_prime),
                "relu": (ReLU, ReLU_prime),
                "lrelu": (LReLU, LReLU_prime),
                "identity": (identity, identity_prime),
-               "linear": (identity, identity_prime)}
+               "linear": (identity, identity_prime),
+               "tanh": (tanh, tanh_prime)}
 
 OUTPUT = {"mse": identity, "binary": sigmoid, "softmax": softmax}
 
@@ -287,8 +294,8 @@ def d_dxk(fun, k):
         return elementwise_grad(scalarised)(X[:, k])
     return wrapped
 """
+"""
 def init_parameters(layer_sizes, activation="tanh", rng=None):
-"""He (8.he) for the ReLU family, Xavier (8.xavier) otherwise."""
     rng = np.random.default_rng(0) if rng is None else rng
     P = []
     for i in range(len(layer_sizes) - 1):
@@ -297,6 +304,7 @@ def init_parameters(layer_sizes, activation="tanh", rng=None):
             else np.sqrt(1.0 / nin)
         P.append([rng.normal(0, s, (nin, nout)), np.zeros(nout)])
     return
+"""
 def pinn_solve(terms, layer_sizes, activation="tanh", n_iter=2000, gamma=1e-2,rng=None, every=200):
     P=init_parameters(layer_sizes, activation, rng)
     """
