@@ -1,15 +1,4 @@
-"""
-Second-order Finite Difference (FD) solver for the 1D Quantum Harmonic Oscillator
-on x in [-L, L] with homogeneous Dirichlet boundary conditions psi(-L) = psi(L) = 0.
 
-Discretization:
-    x_i = -L + i * dx,   i = 0, 1, ..., N+1,   dx = 2L / (N + 1)
-    Interior points: i = 1, ..., N
-    (-1 / (2 dx^2)) * (psi_{i+1} - 2 psi_i + psi_{i-1}) + (1/2) x_i^2 psi_i = E psi_i
-
-This yields a symmetric tridiagonal matrix H of size N x N solved via
-scipy.linalg.eigh_tridiagonal in O(N^2) (or O(N) for a few eigenvalues).
-"""
 
 from __future__ import annotations
 
@@ -25,22 +14,7 @@ def solve_qho_fd(
     N_interior: int = 400,
     n_states: int = 4,
 ) -> dict[str, object]:
-    """
-    Solve the 1D QHO on [-L, L] using 2nd-order centered finite differences.
 
-    Parameters
-    ----------
-    L : float
-        Half-width of the symmetric spatial domain [-L, L].
-    N_interior : int
-        Number of interior grid points (total grid points = N_interior + 2).
-    n_states : int
-        Number of lowest eigenstates to compute.
-
-    Returns
-    -------
-    dict with keys: 'x', 'dx', 'energies', 'wavefunctions', 'elapsed_s'.
-    """
     t0 = time.perf_counter()
 
     x_full = np.linspace(-L, L, N_interior + 2, dtype=np.float64)
