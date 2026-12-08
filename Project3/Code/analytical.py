@@ -1,13 +1,4 @@
-"""
-Analytical solutions and evaluation metrics for the 1D Quantum Harmonic Oscillator (QHO).
 
-Dimensionless time-independent Schrodinger equation (hbar = m = omega = 1):
-    -1/2 * d^2 psi / dx^2 + 1/2 * x^2 * psi(x) = E * psi(x)
-
-Exact eigenvalues:  E_n = n + 1/2,   n = 0, 1, 2, ...
-Exact eigenfunctions:
-    psi_n(x) = (2^n * n! * sqrt(pi))^(-1/2) * H_n(x) * exp(-x^2 / 2)
-"""
 
 from __future__ import annotations
 
