@@ -1,12 +1,4 @@
-"""
-Master experiment runner for Project 3 (Path A):
-Solving the 1D Time-Independent Schrodinger Equation for the Quantum Harmonic
-Oscillator on [-L, L] with L = 6 using Analytical, Finite Difference, and
-PyTorch Neural Network (Hard-BC & Soft-BC PINN) solvers.
 
-All experiments are seeded for full reproducibility and saved to
-../Results/experiment_results.json.
-"""
 
 from __future__ import annotations
 
