@@ -1,21 +1,3 @@
-/*
- * Optimized Second-order Finite Difference (FD) solver for the 1D Quantum
- * Harmonic Oscillator (QHO) on x in [-L, L] with Dirichlet boundary conditions
- * psi(-L) = psi(L) = 0, implemented in C++ using Armadillo + LAPACK dstevr_.
- *
- * Dimensionless TISE (hbar = m = omega = 1):
- *   -1/2 * d^2 psi / dx^2 + 1/2 * x^2 * psi(x) = E * psi(x)
- *
- * Optimization:
- *   Instead of building a dense N x N matrix (O(N^2) memory, O(N^3) time),
- *   we store only the main diagonal and subdiagonal in Armadillo vectors
- *   (O(N) memory) and call LAPACK's MRRR tridiagonal eigensolver `dstevr_`
- *   directly to compute only the lowest `n_states` eigenpairs in O(N * k).
- *
- * Compile (MSYS2 UCRT64 / Linux):
- *   g++ -O3 -std=c++17 finite_difference.cpp -o finite_difference.exe -larmadillo -lopenblas
- */
-
 #include <armadillo>
 #include <chrono>
 #include <cmath>
@@ -26,16 +8,6 @@
 #include <string>
 #include <vector>
 
-/*
- * Direct C/C++ interface to the Fortran LAPACK routine DSTEVR (bundled in OpenBLAS):
- *   d   = double precision (64-bit float)
- *   st  = symmetric tridiagonal matrix
- *   evr = eigenvalues & eigenvectors via MRRR (Relatively Robust Representations)
- *   _   = trailing underscore added by Fortran compilers to symbol names
- *
- * Fortran passes all arguments by reference, so every scalar is passed as a pointer.
- * `extern "C"` disables C++ name mangling so the linker finds the Fortran symbol.
- */
 extern "C" {
 void dstevr_(
     const char* jobz,   // 'V': compute eigenvalues AND eigenvectors ('N': eigenvalues only)
