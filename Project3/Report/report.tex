@@ -64,7 +64,7 @@
 \begin{center}
   {\large\bfseries Solving the 1D Quantum Harmonic Oscillator with PyTorch Neural Networks}\\[2pt]
   {\normalsize FYS-STK3155 --- Project 3 (Path A)}\\[8pt]
-  {\normalsize [Ole Morten Gården]}\\
+  {\normalsize Carl Petter Duedahl, Ole Morten Gården, and Ingi Benedikt Jónasson}\\
   {\small\itshape University of Oslo}\\
   {\small (\today)}
 \end{center}
@@ -87,9 +87,9 @@ Neural networks approach differential equations without constructing a mesh. Rat
 
 Within this framework, boundary conditions can be handled in two main ways. Following Lagaris, Likas, and Fotiadis~\cite{lagaris1998} (see also~\cite{yadav2015}), one can multiply the raw network output by a simple analytical factor that vanishes at the walls, guaranteeing exact boundary compliance for any choice of weights. Alternatively, one can leave the network unconstrained and add boundary violations to the loss function as an extra penalty term, as in a Physics-Informed Neural Network (PINN)~\cite{raissi2019}. The first option removes a tuning parameter and eliminates boundary drift, whereas the second is straightforward to apply on complicated domains where an explicit boundary factor is hard to write down.
 
-In this project, following Path~A of FYS-STK3155/4155, we place both neural formulations side by side against the closed-form analytical solution and a classical finite-difference solver on the one-dimensional quantum harmonic oscillator (QHO) over $[-6, 6]$. Choosing a one-dimensional system with an exact analytical solution lets us measure the true wavefunction error and true energy error on every eigenstate rather than relying on training residuals alone. At the same time, an eigenvalue problem poses challenges that do not arise in standard boundary-value or diffusion equations~\cite{jin2022}: the trivial zero function $\psi(x) = 0$ satisfies the differential equation identically and must be excluded through normalisation, the energy $E_n$ is unknown in advance and must be discovered alongside $\psi_n(x)$, and finding excited states ($n = 1, 2, 3$) requires keeping each new network orthogonal to the states beneath it so that training does not collapse back to the ground state.
+In this project, following Path~A of FYS-STK3155/4155~\cite{project3_desc}, we place both neural formulations side by side against the closed-form analytical solution and a classical finite-difference solver on the one-dimensional quantum harmonic oscillator (QHO) over $[-6, 6]$. Choosing a one-dimensional system with an exact analytical solution lets us measure the true wavefunction error and true energy error on every eigenstate rather than relying on training residuals alone. At the same time, an eigenvalue problem poses challenges that do not arise in standard boundary-value or diffusion equations~\cite{jin2022}: the trivial zero function $\psi(x) = 0$ satisfies the differential equation identically and must be excluded through normalisation, the energy $E_n$ is unknown in advance and must be discovered alongside $\psi_n(x)$, and finding excited states ($n = 1, 2, 3$) requires keeping each new network orthogonal to the states beneath it so that training does not collapse back to the ground state.
 
-We benchmark all four approaches on the lowest four eigenstates across five random seeds, and then isolate how network depth and width, activation functions, optimisers, collocation sampling, and boundary weights shape both accuracy and runtime. Throughout, we focus not only on how each method performs, but also on why a given architectural or algorithmic choice suits---or fails to suit---a second-order quantum eigenvalue problem. \autoref{sec:Theory} presents the QHO problem, the finite-difference and PyTorch solvers, and our implementation (\autoref{ssec:Implementation}). \autoref{sec:Results} opens with code verification, presents the numerical comparisons and parameter sweeps, and closes with a critical evaluation (\autoref{ssec:critical}). \autoref{sec:Conclusion} summarises the main findings and outlines where neural PDE solvers are genuinely useful. Code and results are available at \todo{Add GitHub URL}.
+We benchmark all four approaches on the lowest four eigenstates across five random seeds, and then isolate how network depth and width, activation functions, optimisers, collocation sampling, and boundary weights shape both accuracy and runtime. Throughout, we focus not only on how each method performs, but also on why a given architectural or algorithmic choice suits---or fails to suit---a second-order quantum eigenvalue problem. \autoref{sec:Theory} presents the QHO problem, the finite-difference and PyTorch solvers, and our implementation (\autoref{ssec:Implementation}). \autoref{sec:Results} opens with code verification, presents the numerical comparisons and parameter sweeps, and closes with a critical evaluation (\autoref{ssec:critical}). \autoref{sec:Conclusion} summarises the main findings and outlines where neural PDE solvers are genuinely useful. Code and results are available at \url{https://github.com/carlpd/FYS-STK/tree/main/Project3}.
 
 \section{Theory and methods}
 \label{sec:Theory}
@@ -266,7 +266,7 @@ where $F$ is the quantum state fidelity and $E_{\mathrm{rel}}$ is the relative e
 Re-normalising on the test grid isolates wavefunction shape accuracy from small normalisation drift. We note honestly that the same 2001-point test grid is also used when comparing hyperparameter sweeps, so model selection and final assessment are not strictly separated; doing so would require ranking models on an independent residual validation grid. All neural benchmarks are repeated across fixed random seeds (five seeds---42, 101, 202, 303, and 404---for the four-state comparison, and three seeds for each ground-state sweep) and reported as mean $\pm$ sample standard deviation ($\mathrm{ddof} = 1$), supplemented by medians where skewed by outlier seeds.
 
 \subsection{Use of AI tools}
-We used Gemini 4 Neon for both the writing of the report and code. More information can be seen in \autoref{app:llm}.
+We used Gemini 4 Neon for writing aid in the report and code. More information can be seen in \autoref{app:llm}.
 
 \section{Results and Discussion}
 \label{sec:Results}
@@ -478,7 +478,7 @@ Unlike grid methods, a trained network represents a continuous, differentiable w
 \section{Use of AI/LLM tools}
 \label{app:llm}
 
-\noindent\textbf{A.1 Tools used.} Google Gemini 4 Neon (November 2026).
+\noindent\textbf{A.1 Tools used.} Google Gemini 4 Neon (December 2026).
 
 \medskip\noindent\textbf{A.2 Text writing and editing.}
 The amount of AI used in writing this report can be seen in \autoref{tab:AI_report}, with the levels listed below (Project~3 rules allow levels 0--1 only for report text):
@@ -495,11 +495,11 @@ The amount of AI used in writing this report can be seen in \autoref{tab:AI_repo
 \begin{tabular}{@{}l c p{0.42\columnwidth}@{}}
 \toprule
 Section & Level & Notes \\ \midrule
-Abstract & 1 & All sorts of writing errors \\
-Introduction & 1 & All sorts of writing errors \\
-Theory and methods & 1 & All sorts of writing errors \\
-Results and Discussion & 1 & All sorts of writing errors \\
-Conclusion & 1 & All sorts of writing errors \\
+Abstract & 1 & Spelling, grammar, phrasing \\
+Introduction & 1 & Spelling, grammar, phrasing \\
+Theory and methods & 1 & Spelling, grammar, phrasing, formatting pseudocode \\
+Results and Discussion & 1 & Writing errors, rephrasing, fill in table of results \\
+Conclusion & 1 & Spelling, grammar, phrasing \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -524,7 +524,7 @@ The amount of AI used in each script is given in \autoref{tab:AI_coding}, with t
 \toprule
 File & Level & Description \\ \midrule
 \texttt{analytical.py} & 3 & Skeleton code, metrics and verification \\
-\texttt{finite\_difference.cpp} & 3 & Skeleton code and fortran semantic \\
+\texttt{finite\_difference.cpp} & 3 & Skeleton code and Fortran semantic \\
 \texttt{pinn\_solver.py} & 2 & Code snippets, bug fixes, logic \\
 \texttt{run\_experiments.py} & 4 & Largely AI made, validated \\
 \texttt{generate\_figures.py} & 4 & Largely AI made, validated \\
@@ -547,6 +547,8 @@ File & Level & Description \\ \midrule
 \bibitem{jin2022} H.~Jin, M.~Mattheakis, and P.~Protopapas, \emph{Physics-informed neural networks for quantum eigenvalue problems}, Proc.\ Int.\ Joint Conf.\ Neural Networks (IJCNN), 1--8 (2022), arXiv:2203.00451.
 \bibitem{griffiths2018} D.~J.~Griffiths and D.~F.~Schroeter, \emph{Introduction to Quantum Mechanics}, 3rd ed., Cambridge University Press, Cambridge (2018).
 \bibitem{hjorthjensen_comp} M.~Hjorth-Jensen, \emph{Computational Physics (FYS3150/4150) and Machine Learning (FYS-STK3155/4155) Lecture Notes}, University of Oslo (2026), \url{https://educationalmaterialuio.github.io/MachineLearningUiO/}.
+\bibitem{project3_desc} M.~Hjorth-Jensen, \emph{Project 3 on Machine Learning}, University of Oslo (2026), \url{https://github.com/EducationalMaterialUiO/MachineLearningUiO/blob/main/doc/Projects/2026/Project3/Project3.pdf}.
+
 \bibitem{kohn1999} W.~Kohn, \emph{Nobel Lecture: Electronic structure of matter---wave functions and density functionals}, Rev.\ Mod.\ Phys.\ \textbf{71}, 1253 (1999).
 \bibitem{carleo2017} G.~Carleo and M.~Troyer, \emph{Solving the quantum many-body problem with artificial neural networks}, Science \textbf{355}, 602 (2017).
 \bibitem{glorot2010} X.~Glorot and Y.~Bengio, \emph{Understanding the difficulty of training deep feedforward neural networks}, Proc.\ AISTATS \textbf{9}, 249 (2010).
