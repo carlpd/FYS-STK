@@ -1,0 +1,564 @@
+\documentclass[10pt,a4paper,twocolumn]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,bm}
+\usepackage[margin=1.75cm,top=1.9cm,bottom=1.9cm,columnsep=0.6cm]{geometry}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{multirow}
+\usepackage{xcolor}
+\usepackage{float}
+\usepackage{placeins}
+\usepackage[font=small,labelfont=bf,labelsep=period,skip=4pt]{caption}
+\usepackage[colorlinks=true,linkcolor=red!50!black,citecolor=blue!50!black,urlcolor=blue!80!black]{hyperref}
+\usepackage{titlesec}
+
+\graphicspath{{../Results/figures/}}
+
+% Match APS revtex4-2 visual style and cross-reference formatting locally
+\renewcommand{\thesection}{\Roman{section}}
+\renewcommand{\thesubsection}{\Alph{subsection}}
+\renewcommand{\thesubsubsection}{\arabic{subsubsection}}
+\makeatletter
+\renewcommand{\p@subsection}{\thesection\,}
+\renewcommand{\p@subsubsection}{\thesection\,\thesubsection\,}
+\makeatother
+\renewcommand{\figurename}{FIG.}
+\renewcommand{\tablename}{TABLE}
+\renewcommand{\thetable}{\Roman{table}}
+\AtBeginDocument{%
+  \renewcommand{\sectionautorefname}{Section}%
+  \renewcommand{\subsectionautorefname}{Section}%
+}
+
+\titleformat{\section}{\normalfont\small\bfseries\centering}{\thesection.}{0.5em}{\MakeUppercase}
+\titleformat{\subsection}{\normalfont\small\bfseries\centering}{\thesubsection.}{0.5em}{}
+\titleformat{\subsubsection}{\normalfont\small\itshape\centering}{\thesubsubsection.}{0.5em}{}
+\titlespacing*{\section}{0pt}{10pt plus 2pt minus 2pt}{5pt plus 1pt minus 1pt}
+\titlespacing*{\subsection}{0pt}{8pt plus 1pt minus 1pt}{3pt plus 1pt minus 1pt}
+\titlespacing*{\subsubsection}{0pt}{6pt plus 1pt minus 1pt}{2pt plus 1pt minus 1pt}
+\setlength{\parskip}{0pt}
+\setlength{\parindent}{1em}
+
+\renewcommand{\topfraction}{0.9}
+\renewcommand{\dbltopfraction}{0.9}
+\renewcommand{\textfraction}{0.1}
+\renewcommand{\floatpagefraction}{0.75}
+\renewcommand{\dblfloatpagefraction}{0.75}
+\setcounter{topnumber}{3}
+\setcounter{dbltopnumber}{2}
+\setcounter{totalnumber}{5}
+
+\newcommand{\todo}[1]{\textcolor{red}{[#1]}}
+\newcommand{\dd}{\mathrm{d}}
+\newcommand{\Hhat}{\hat{H}}
+
+\begin{document}
+
+\twocolumn[{
+\begin{@twocolumnfalse}
+\begin{center}
+  {\large\bfseries Solving the 1D Quantum Harmonic Oscillator with PyTorch Neural Networks}\\[2pt]
+  {\normalsize FYS-STK3155 --- Project 3 (Path A)}\\[8pt]
+  {\normalsize [Ole Morten Gården]}\\
+  {\small\itshape University of Oslo}\\
+  {\small (\today)}
+\end{center}
+\vspace{2pt}
+\begin{center}
+\begin{minipage}{0.84\textwidth}\small
+\noindent We solve the one-dimensional time-independent Schr\"odinger equation for the quantum harmonic oscillator on $[-6, 6]$ using feed-forward neural networks in PyTorch, benchmarking them against the exact analytical solution and a second-order finite-difference (FD) solver in C++. To enforce the boundary condition $\psi(\pm 6) = 0$, we compare a hard-constrained network that builds the zero boundary directly into its trial function with a soft-constrained physics-informed neural network (PINN) that penalises boundary errors in the loss. Both architectures differentiate through the network automatically, estimate the unknown energy via the Rayleigh quotient, and extract the excited states $n = 1, 2, 3$ sequentially by penalising overlap with lower states. Optimisation starts with Adam and finishes with L-BFGS. Averaged over five random seeds on a 2001-point test grid, the hard-constrained network ($2\times 48$, $\tanh$) achieves a ground-state test MSE of $(1.35 \pm 1.3)\times 10^{-7}$ and a relative energy error of $(2.61 \pm 2.3)\times 10^{-5}$, outperforming the soft-constrained PINN ($\text{MSE} = (8.80 \pm 4.5)\times 10^{-7}$, boundary residual $4.17\times 10^{-4}$). At $n = 3$, one of five soft-constrained seeds skipped to $n = 4$, whereas the four converged soft-constrained seeds achieved lower median MSE than Hard-BC ($3.76\times 10^{-6}$ vs.\ $7.44\times 10^{-5}$). Smooth activations ($\sin$, $\tanh$) converge reliably, whereas piecewise-linear ReLU fails ($\text{MSE} = 1.22\times 10^{-2}$) because automatic differentiation misses the distributional second derivative at its kinks. Following Adam with L-BFGS cuts the MSE by roughly two orders of magnitude in less wall-clock time. Yet tridiagonal finite differences remain roughly $25{,}000$ times faster ($\sim 0.37\,\text{ms}$ vs.\ $\sim 10\,\text{s}$) and orders of magnitude more accurate than any network we tested. In one dimension, grid methods are still the right tool; neural solvers earn their place where grids break down, such as in high-dimensional many-body systems or inverse and parametric problems.
+\end{minipage}
+\end{center}
+\vspace{10pt}
+\end{@twocolumnfalse}
+}]
+
+\section{Introduction}
+\label{sec:intro}
+
+Across computational physics, most differential equations are solved on a grid~\cite{hjorthjensen_comp}. In one, two, or three dimensions, finite-difference and finite-element schemes are fast, deterministic, and backed by well-established error bounds. Their central weakness emerges as soon as the dimension grows: a regular mesh with $N$ points along each coordinate axis requires $N^d$ points in $d$ dimensions. In quantum mechanics, an $M_p$-particle wavefunction depends on $3M_p$ spatial coordinates, a scaling barrier famously termed the \emph{exponential wall}~\cite{kohn1999,carleo2017}. Just ten interacting particles in three dimensions already live in a $30$-dimensional configuration space, where even a crude grid of $N = 10$ points per coordinate would require $10^{30}$ sites, far beyond the memory of any computer.
+
+Neural networks approach differential equations without constructing a mesh. Rather than solving for discrete values at fixed grid sites, we represent the unknown wavefunction $\psi(x)$ directly as a smooth parameterised function $\mathcal{N}(x; \bm{\theta})$. This shifts the role of training away from ordinary supervised regression. Instead of fitting labelled input--output pairs $(x_i, \psi(x_i))$ generated by another solver, we sample points across the domain---called \emph{collocation points}---and adjust the network weights so that the differential equation and its boundary conditions hold at those points. Because PyTorch computes exact derivatives of the network output with respect to $x$ by automatic differentiation, the governing physics itself supplies the training signal.
+
+Within this framework, boundary conditions can be handled in two main ways. Following Lagaris, Likas, and Fotiadis~\cite{lagaris1998} (see also~\cite{yadav2015}), one can multiply the raw network output by a simple analytical factor that vanishes at the walls, guaranteeing exact boundary compliance for any choice of weights. Alternatively, one can leave the network unconstrained and add boundary violations to the loss function as an extra penalty term, as in a Physics-Informed Neural Network (PINN)~\cite{raissi2019}. The first option removes a tuning parameter and eliminates boundary drift, whereas the second is straightforward to apply on complicated domains where an explicit boundary factor is hard to write down.
+
+In this project, following Path~A of FYS-STK3155/4155, we place both neural formulations side by side against the closed-form analytical solution and a classical finite-difference solver on the one-dimensional quantum harmonic oscillator (QHO) over $[-6, 6]$. Choosing a one-dimensional system with an exact analytical solution lets us measure the true wavefunction error and true energy error on every eigenstate rather than relying on training residuals alone. At the same time, an eigenvalue problem poses challenges that do not arise in standard boundary-value or diffusion equations~\cite{jin2022}: the trivial zero function $\psi(x) = 0$ satisfies the differential equation identically and must be excluded through normalisation, the energy $E_n$ is unknown in advance and must be discovered alongside $\psi_n(x)$, and finding excited states ($n = 1, 2, 3$) requires keeping each new network orthogonal to the states beneath it so that training does not collapse back to the ground state.
+
+We benchmark all four approaches on the lowest four eigenstates across five random seeds, and then isolate how network depth and width, activation functions, optimisers, collocation sampling, and boundary weights shape both accuracy and runtime. Throughout, we focus not only on how each method performs, but also on why a given architectural or algorithmic choice suits---or fails to suit---a second-order quantum eigenvalue problem. \autoref{sec:Theory} presents the QHO problem, the finite-difference and PyTorch solvers, and our implementation (\autoref{ssec:Implementation}). \autoref{sec:Results} opens with code verification, presents the numerical comparisons and parameter sweeps, and closes with a critical evaluation (\autoref{ssec:critical}). \autoref{sec:Conclusion} summarises the main findings and outlines where neural PDE solvers are genuinely useful. Code and results are available at \todo{Add GitHub URL}.
+
+\section{Theory and methods}
+\label{sec:Theory}
+
+\subsection{The 1D quantum harmonic oscillator}
+\label{ssec:QHO}
+
+A quantum particle of mass $m$ in a harmonic potential $V(X) = \frac{1}{2}m\omega^2 X^2$ has a natural length scale $x_0 = \sqrt{\hbar / (m\omega)}$ and energy scale $\hbar\omega$. Rescaling position and energy to the dimensionless variables $x = X/x_0$ and $E = \mathcal{E}/(\hbar\omega)$ removes all physical constants ($\hbar = m = \omega = 1$), so the time-independent Schr\"odinger equation on the real line becomes
+\begin{equation}
+  \Hhat \psi(x) \equiv -\frac{1}{2}\frac{\dd^2 \psi(x)}{\dd x^2} + \frac{1}{2}x^2 \psi(x) = E\,\psi(x),
+  \label{eq:tise}
+\end{equation}
+subject to the decay condition $\psi(x) \to 0$ as $|x| \to \infty$ and the unit normalisation
+\begin{equation}
+  \int_{-\infty}^{\infty} |\psi(x)|^2\,\dd x = 1.
+  \label{eq:norm_cond}
+\end{equation}
+
+Equation~\eqref{eq:tise} is solved exactly by a discrete ladder of eigenvalues and mutually orthonormal eigenfunctions~\cite{griffiths2018},
+\begin{align}
+  E_n &= n + \frac{1}{2}, \nonumber\\
+  \psi_n(x) &= \frac{1}{\sqrt{2^n n! \sqrt{\pi}}}\, H_n(x)\, e^{-x^2/2}, \quad n = 0, 1, 2, \dots,
+  \label{eq:analytical}
+\end{align}
+where $H_n(x)$ is the $n$-th Hermite polynomial (explicitly $H_0 = 1$, $H_1 = 2x$, $H_2 = 4x^2 - 2$, and $H_3 = 8x^3 - 12x$). Because the harmonic potential is symmetric about the origin, each eigenstate has definite parity---even for even $n$ and odd for odd $n$---and crosses zero exactly $n$ times.
+
+A helpful physical picture comes from the classical turning points $x_t = \pm\sqrt{2E_n}$, where the potential matches the energy. Inside the classically allowed region $|x| < x_t$, the wavefunction oscillates; outside $|x| > x_t$, it tunnels into the forbidden region and decays rapidly into its Gaussian tail.
+
+For numerical work we truncate the real line to a finite box $[-L, L]$ with $L = 6$ and impose zero Dirichlet walls, $\psi(\pm L) = 0$. Even for the highest state we study ($n = 3$, $E_3 = 3.5$), the turning points lie near $x_t \approx \pm 2.65$, leaving more than three decay lengths before the walls. Because the Gaussian tail has fallen to roughly $10^{-8}$ at $x = \pm 6$, the exact wall amplitudes are tiny ($|\psi_0(\pm 6)| = 1.14 \times 10^{-8}$ and $|\psi_3(\pm 6)| = 2.73 \times 10^{-6}$), so truncation error is negligible for $n \le 3$.
+
+\subsection{Second-order finite differences}
+\label{ssec:FD}
+
+To establish a fast, deterministic baseline, we discretise $[-L, L]$ using $N$ evenly spaced interior grid points $x_i = -L + i\Delta x$ with spacing $\Delta x = 2L / (N + 1)$, and impose $\psi(x_0) = \psi(x_{N+1}) = 0$ at the boundary nodes $x_0 = -L$ and $x_{N+1} = L$. Expanding $\psi(x_i \pm \Delta x)$ in a Taylor series around $x_i$ and adding the two expansions cancels all odd-order derivatives, giving the centred second-order stencil
+\begin{equation}
+  \psi''(x_i) = \frac{\psi_{i+1} - 2\psi_i + \psi_{i-1}}{\Delta x^2} - \frac{\Delta x^2}{12}\psi''''(x_i) + \mathcal{O}(\Delta x^4).
+  \label{eq:fd_stencil}
+\end{equation}
+Dropping the truncation terms converts~\eqref{eq:tise} into an $N \times N$ matrix eigenvalue problem $\mathbf{H}\bm{\psi} = E\bm{\psi}$. Because each interior point couples only to its two immediate neighbours, the discrete Hamiltonian $\mathbf{H}$ is \emph{tridiagonal}:
+\begin{equation}
+  H_{ii} = \frac{1}{\Delta x^2} + \frac{1}{2}x_i^2, \qquad H_{i,i\pm 1} = -\frac{1}{2\Delta x^2},
+  \label{eq:fd_matrix}
+\end{equation}
+with all other entries equal to zero.
+
+Choosing a centred stencil matters for two reasons: it achieves second-order accuracy with a compact three-point support, and it keeps $\mathbf{H}$ symmetric, mirroring the Hermiticity of the physical Hamiltonian. Symmetry guarantees real eigenvalues and mutually orthogonal eigenvectors, whereas a one-sided stencil would break both.
+
+Exploiting this symmetric tridiagonal structure also yields a major speedup. Whereas a dense eigensolver requires quadratic memory and cubic runtime in $N$, our C++ code stores only the main diagonal and subdiagonal in two Armadillo vectors~\cite{sanderson2016} (linear memory) and calls LAPACK's symmetric tridiagonal routine \texttt{dstevr\_}~\cite{anderson1999} via OpenBLAS for the lowest $k = 4$ eigenpairs. When requesting a small subset of eigenpairs ($k < N$), \texttt{dstevr\_} uses bisection and inverse iteration, so runtime scales linearly with $N$.
+
+From the leading truncation term $-\frac{\Delta x^2}{12}\psi''''(x_i)$ in~\eqref{eq:fd_stencil}, refining the grid cuts the eigenvalue error at second order in $\Delta x$ and the squared wavefunction error (MSE) at fourth order. First-order perturbation theory on the kinetic truncation operator $-\frac{\Delta x^2}{24}\frac{\dd^4}{\dd x^4}$ gives the closed-form leading eigenvalue shift for the QHO,
+\begin{equation}
+  \Delta E_n = -\frac{\Delta x^2}{32}\bigl(2n^2 + 2n + 1\bigr) + \mathcal{O}(\Delta x^4),
+  \label{eq:fd_pert}
+\end{equation}
+predicting that the absolute energy error across $n = 0, 1, 2, 3$ grows in the exact ratio $1 : 5 : 13 : 25$. Halving $\Delta x$ reduces energy error by roughly a factor of $4$ and MSE by a factor of $16$.
+
+Because the boundary values vanish, scaling each unit-norm eigenvector from \texttt{dstevr\_} by $1/\sqrt{\Delta x}$ normalises it exactly under the trapezoidal rule on $[-L, L]$. To compare the discrete solution on our independent 2001-point test grid without losing accuracy between nodes, we interpolate each finite-difference eigenfunction with a cubic spline, whose fourth-order interpolation error lies well below the second-order discretisation error.
+
+\subsection{Neural network solvers}
+\label{ssec:PINN}
+
+For the neural solvers, we represent the wavefunction continuously with a feed-forward multilayer perceptron (MLP) $\mathcal{N}(\tilde{x}; \bm{\theta})$ having $L_h$ hidden layers of width $W$, an activation function $\sigma$, and a single linear output neuron. Starting from the rescaled scalar input $a^{(0)} = \tilde{x} \equiv x/L \in [-1, 1]$, each hidden layer applies an affine transformation followed by $\sigma$ element-wise:
+\begin{align}
+  \mathbf{z}^{(l)} &= \mathbf{W}^{(l)}\mathbf{a}^{(l-1)} + \mathbf{b}^{(l)}, \qquad \mathbf{a}^{(l)} = \sigma(\mathbf{z}^{(l)}), \nonumber\\
+  \mathcal{N}(\tilde{x}; \bm{\theta}) &= \mathbf{W}^{(L_h+1)}\mathbf{a}^{(L_h)} + b^{(L_h+1)},
+  \label{eq:mlp}
+\end{align}
+for $l = 1, \dots, L_h$, where $\bm{\theta}$ collects all weight matrices $\mathbf{W}^{(l)}$ and biases $\mathbf{b}^{(l)}$. Rescaling $x$ to $\tilde{x} \in [-1, 1]$ keeps the first-layer inputs of order unity so that bounded activations such as $\tanh$ and sigmoid do not immediately saturate near the walls $x = \pm 6$. For the same reason, we initialise all linear weights using Xavier (Glorot) uniform initialisation~\cite{glorot2010} and set initial biases to zero, keeping the variance of pre-activations roughly steady across layers at epoch $0$.
+
+Before looking at training details, it is worth asking why a smooth MLP is suited to~\eqref{eq:tise} while several other machine-learning models from the course are not. Decision trees, bagged ensembles, and random forests partition the input space into axis-aligned boxes and output a piecewise-constant step function. Their first and second derivatives vanish almost everywhere and are undefined at split boundaries, so they cannot be substituted into a second-order differential operator. Convolutional networks operate on regular pixel grids with local shift-invariant kernels, which surrenders the very mesh-free representation that motivates neural PDE solvers. Equally important, the output layer of our MLP must stay linear and unbounded: excited wavefunctions $\psi_n(x)$ ($n \ge 1$) change sign across $[-L, L]$, so placing a sigmoid, softmax, or ReLU activation at the output would restrict the range to $[0, 1]$ or $[0, \infty)$ and exclude valid solutions.
+
+The choice of hidden activation $\sigma$ is constrained by the order of the differential equation. Because the kinetic-energy operator $-\frac{1}{2}\psi''(x)$ differentiates the network twice with respect to $x$, the activation function must have a non-trivial, continuous second derivative. Smooth ($C^\infty$) activations such as $\tanh$, $\sin$, sigmoid, and SiLU satisfy this requirement everywhere. By contrast, piecewise-linear ReLU has $\mathrm{ReLU}''(z) = 0$ for all $z \neq 0$, which collapses the curvature contribution of the network almost everywhere; we verify this prediction directly in \autoref{ssec:act_opt}.
+
+To evaluate $\psi'(x)$ and $\psi''(x)$ in the loss, we use reverse-mode automatic differentiation in PyTorch (\texttt{torch.autograd.grad}) rather than finite differences. Unlike a finite-difference derivative, which trades off step-size truncation error against floating-point cancellation, automatic differentiation applies the chain rule exactly through the computational graph of~\eqref{eq:mlp} to machine precision. Crucially, we pass \texttt{create\_graph=True} when differentiating $\psi$ and $\psi'$ with respect to the physical coordinate $x$; this keeps the derivative operations inside the graph so that backpropagation can subsequently compute parameter gradients $\nabla_{\bm{\theta}}\mathcal{L}$ through $\psi''(x)$.
+
+\subsubsection{Boundary conditions}
+
+Following Path~A, we compare two ways of enforcing $\psi(\pm L) = 0$. In the \emph{Hard-BC} formulation~\cite{lagaris1998}, we multiply the raw network output by a simple quadratic envelope that vanishes at both walls:
+\begin{equation}
+  \psi_{\mathrm{hard}}(x; \bm{\theta}) = \left(1 - \left(\frac{x}{L}\right)^2\right) \mathcal{N}\!\left(\frac{x}{L}; \bm{\theta}\right).
+  \label{eq:hard_bc}
+\end{equation}
+The prefactor $1 - (x/L)^2$ is smooth, strictly positive on $(-L, L)$, even under $x \mapsto -x$ (so it preserves the parity of $\mathcal{N}$), and forces $\psi_{\mathrm{hard}}(\pm L) = 0$ identically for every parameter vector $\bm{\theta}$. It therefore removes both boundary drift and the need to tune a boundary penalty weight. Its drawback is geometric: constructing an analogous smooth distance function becomes cumbersome on irregular multi-dimensional domains.
+
+In the \emph{Soft-BC PINN} formulation~\cite{raissi2019}, the network represents the wavefunction directly without any envelope, $\psi_{\mathrm{soft}}(x; \bm{\theta}) = \mathcal{N}(x/L; \bm{\theta})$, and boundary violations are discouraged by adding a penalty term $w_{\mathrm{BC}}\,\mathcal{L}_{\mathrm{BC}}$ to the loss, where
+\begin{equation}
+  \mathcal{L}_{\mathrm{BC}}(\bm{\theta}) = \psi(-L; \bm{\theta})^2 + \psi(L; \bm{\theta})^2.
+  \label{eq:bc_loss}
+\end{equation}
+Soft constraints extend effortlessly to arbitrary geometries and boundary types, but they introduce a free hyperparameter $w_{\mathrm{BC}}$ that must balance boundary accuracy against the interior differential equation.
+
+\subsubsection{Energies, excited states, and two-phase training}
+
+Unlike a forced boundary-value problem,~\eqref{eq:tise} contains an unknown eigenvalue $E$. Rather than supplying the analytical energies $E_n$, we let the network discover its own eigenvalue on the fly. Given sorted collocation points $\{x_i\}_{i=1}^{N_c} \subset [-L, L]$ with trapezoidal quadrature weights $\{w_i\}_{i=1}^{N_c}$, we compute the Rayleigh quotient
+\begin{equation}
+  E_{\mathrm{RQ}}(\bm{\theta}) = \frac{\sum_{i=1}^{N_c} w_i\, \psi(x_i)\, (\Hhat\psi)(x_i)}{\sum_{i=1}^{N_c} w_i\, \psi(x_i)^2}.
+  \label{eq:rayleigh}
+\end{equation}
+By the Rayleigh--Ritz variational principle~\cite{griffiths2018}, the \emph{continuous} Rayleigh quotient of any twice-differentiable ($C^2$) trial function vanishing at the walls satisfies $E_{\mathrm{RQ}} \ge E_0$, with equality only for the true ground state. (Discrete quadrature errors on irregular grids, or non-smooth activations whose automatic second derivative omits distributional contributions at kinks, can nevertheless violate this bound numerically, as we observe below.) Moreover, $E_{\mathrm{RQ}}$ is stationary around \emph{every} eigenstate: a small first-order error in the wavefunction enters the energy estimate only at second order.
+
+To learn eigenstate $n$ without collapsing to the trivial zero function or falling back into an already discovered lower state, we freeze the previously converged models $\psi_0, \dots, \psi_{n-1}$ (normalised on the collocation grid) and combine three squared loss terms:
+\begin{align}
+  \mathcal{L}_{\mathrm{PDE}} &= \frac{1}{2L}\sum_{i=1}^{N_c} w_i \left(\Hhat\psi(x_i) - E_{\mathrm{RQ}}\psi(x_i)\right)^2, \nonumber\\
+  \mathcal{L}_{\mathrm{norm}} &= \left(\sum_{i=1}^{N_c} w_i \psi(x_i)^2 - 1\right)^2, \nonumber\\
+  \mathcal{L}_{\mathrm{orth}} &= \sum_{k=0}^{n-1} \left(\sum_{i=1}^{N_c} w_i \psi(x_i)\psi_k(x_i)\right)^2.
+  \label{eq:losses}
+\end{align}
+A squared residual is well suited here: it mirrors the $L^2$ inner product of quantum mechanics, vanishes whenever~\eqref{eq:tise} holds across all collocation points for an eigenpair, and stays smooth near each solution as required by second-order refinement---unlike an $L^1$ loss, which has a non-differentiable kink at zero, or cross-entropy, which belongs to classification. Gradients flow through both $\psi$ and $E_{\mathrm{RQ}}$ inside $\mathcal{L}_{\mathrm{PDE}}$.
+
+Minimising the residual, normalisation, and orthogonality terms alone still leaves an ambiguity, since \emph{any} eigenstate $m \ge n$ orthogonal to the lower states gives zero residual. To steer the network specifically toward the lowest remaining level $E_n$, we divide optimisation into two phases.
+
+In Phase~1, we run 1500 epochs of Adam~\cite{kingma2015} with a cosine-annealed learning rate decaying from $10^{-2}$ down to $5\times 10^{-4}$ on the guided objective
+\begin{align}
+  \mathcal{L}(\bm{\theta}) &= \mathcal{L}_{\mathrm{PDE}} + w_{\mathrm{norm}}\mathcal{L}_{\mathrm{norm}} + w_{\mathrm{orth}}\mathcal{L}_{\mathrm{orth}} \nonumber\\
+  &\quad + w_{\mathrm{BC}}\mathcal{L}_{\mathrm{BC}} + \alpha_{\mathrm{var}}(t)\, E_{\mathrm{var}}(\bm{\theta}),
+  \label{eq:total_loss}
+\end{align}
+where $w_{\mathrm{BC}} = 0$ in Hard-BC mode and the variational guidance term is written in integrated-by-parts form,
+\begin{equation}
+  E_{\mathrm{var}}(\bm{\theta}) = \frac{\sum_{i=1}^{N_c} w_i \left[\frac{1}{2}\psi'(x_i)^2 + \frac{1}{2}x_i^2\psi(x_i)^2\right]}{\sum_{i=1}^{N_c} w_i \psi(x_i)^2} \ge 0.
+  \label{eq:e_var}
+\end{equation}
+Using $(\psi')^2$ instead of $-\psi\psi''$ inside $E_{\mathrm{var}}$ is an important safeguard. Integration by parts relates the two kinetic integrals via
+\begin{equation}
+  \int_{-L}^{L} \psi(-\psi'')\,\dd x = \int_{-L}^{L} (\psi')^2\,\dd x - \Bigl[\psi\psi'\Bigr]_{-L}^{L}.
+  \label{eq:ibp}
+\end{equation}
+When $\psi(\pm L) \neq 0$ during early Soft-BC training, the boundary term on the right does not vanish and can make $-\psi\psi''$ arbitrarily negative, allowing the optimiser to drive the energy downwards without bound. Because every term in~\eqref{eq:e_var} is a square, $E_{\mathrm{var}}$ remains strictly non-negative regardless of boundary values. The guidance weight $\alpha_{\mathrm{var}}(t)$ decays linearly from $0.5$ to $0$ over the first $55\%$ of Adam epochs (epochs $0\text{--}824$), after which Adam continues to epoch 1500 with $\alpha_{\mathrm{var}} = 0$ so that the variational term no longer biases the PDE residual.
+
+In Phase~2, we switch to full-batch L-BFGS~\cite{liu1989} with strong Wolfe line search in \texttt{float64} precision (history size $50$, up to 600 iterations and 900 function evaluations in the main benchmark; 400 iterations and 600 evaluations in the ground-state sweeps), keeping $\alpha_{\mathrm{var}} = 0$. This pairing reflects the complementary strengths of the two optimisers: first-order Adam uses adaptive per-parameter step sizes to navigate the noisy, non-convex early landscape from a random initialisation, whereas PDE residual losses near a solution form narrow, poorly conditioned valleys where first-order methods zig-zag slowly. L-BFGS approximates local curvature from the past 50 gradient updates, letting it step directly along the valley floor and minimise the remaining composite loss in~\eqref{eq:total_loss} to high precision (and, on higher excited states where Adam stalls above the target level, pull the solution down into the target eigenstate basin).
+
+\subsection{Implementation and evaluation}
+\label{ssec:Implementation}
+
+The neural solvers, analysis routines, and plotting code are written in Python~3.13.5 using PyTorch~2.11.0~\cite{paszke2019}, NumPy~2.3.2~\cite{harris2020}, SciPy~1.16.1~\cite{virtanen2020} (Hermite polynomials and cubic splines), and Matplotlib~3.10.5~\cite{hunter2007}. The finite-difference solver is written in C++17 (\texttt{finite\_difference.cpp}) using Armadillo vectors~\cite{sanderson2016} and direct calls to LAPACK's \texttt{dstevr\_}~\cite{anderson1999} in OpenBLAS. All calculations run in double precision (\texttt{float64}) so that L-BFGS line searches and second-derivative evaluations are not limited by single-precision round-off.
+
+Algorithm~1 summarises the core forward and automatic-differentiation pass used at every training step in \texttt{pinn\_solver.py} to obtain $\psi''(x)$, the Rayleigh quotient, and the PDE residual:
+
+\medskip
+\noindent{\footnotesize
+\renewcommand{\arraystretch}{1.22}
+\begin{tabular}{@{}r@{\;\;}l@{}}
+\toprule
+\multicolumn{2}{@{}l}{\textbf{Algorithm 1:} Single physics-informed residual evaluation} \\
+\midrule
+1: & $\psi \leftarrow \mathrm{model}(x_c)$ \quad \emph{(evaluate trial wavefunction)} \\
+2: & $\psi' \leftarrow \mathrm{autograd}(\psi, x_c)$ \quad \emph{(1st derivative, build graph)} \\
+3: & $\psi'' \leftarrow \mathrm{autograd}(\psi', x_c)$ \quad \emph{(2nd derivative, build graph)} \\
+4: & $\Hhat\psi \leftarrow -\tfrac{1}{2}\psi'' + \tfrac{1}{2}x_c^2\psi$ \quad \emph{(apply Hamiltonian)} \\
+5: & $E_{\mathrm{RQ}} \leftarrow \bigl(\sum_i w_i \psi_i (\Hhat\psi)_i\bigr) / \bigl(\sum_i w_i \psi_i^2\bigr)$ \\
+6: & $\mathcal{L}_{\mathrm{PDE}} \leftarrow \tfrac{1}{2L}\sum_i w_i \bigl((\Hhat\psi)_i - E_{\mathrm{RQ}}\psi_i\bigr)^2$ \\
+\bottomrule
+\end{tabular}
+}
+\medskip
+
+\noindent Together with \texttt{pinn\_solver.py} and \texttt{finite\_difference.cpp}, the directory \texttt{Code/} contains \texttt{analytical.py} for exact solutions and error metrics, \texttt{run\_experiments.py} as the seeded benchmark driver (which executes the C++ binary, trains all neural models, and writes \texttt{Results/experiment\_results.json}), and \texttt{generate\_figures.py} as a single script producing all twelve figures.
+
+For collocation sampling, \texttt{pinn\_solver.py} supports four placements of $N_c$ sorted points on $[-L, L]$: evenly spaced \texttt{uniform} nodes, \texttt{chebyshev}--Gauss--Lobatto nodes clustered near the boundaries, a centre-dense grid mapped through a hyperbolic sine ($\alpha = 1.8$) to concentrate points near the well minimum, and \texttt{random} uniform draws with the endpoints $\pm L$ included. Trapezoidal weights $w_i$ are computed directly from neighbouring grid spacings so every integral adapts automatically to non-uniform grids.
+
+Neural training runs in single-threaded CPU workers (\texttt{torch.set\_num\_threads(1)}), whereas C++ FD runtimes are averaged over 10 runs with \texttt{std::chrono::steady\_clock} after a warm-up call. Because one FD solve yields all four eigenstates at once while neural timings are measured per state, runtime ratios serve as order-of-magnitude comparisons.
+
+Wavefunction accuracy is evaluated on a separate 2001-point test grid over $[-6, 6]$ ($\Delta x_{\mathrm{test}} = 0.006$), distinct from the $N_c = 200$ collocation points. Since $\psi_n$ and $-\psi_n$ represent the same physical state, each predicted wavefunction is re-normalised on the test grid and sign-aligned to $\psi_n$ before computing four wavefunction metrics, while the predicted energy $E_{\mathrm{pred}}$ is taken as the final Rayleigh quotient~\eqref{eq:rayleigh} on the $N_c$ collocation points (or the discrete eigenvalue for FD):
+\begin{align}
+  \mathrm{MSE} &= \frac{1}{M}\sum_{j=1}^{M}\bigl(\psi_{\mathrm{pred}}(x_j) - \psi_n(x_j)\bigr)^2, \nonumber\\
+  R^2 &= 1 - \frac{\sum_{j=1}^{M}\bigl(\psi_{\mathrm{pred}}(x_j) - \psi_n(x_j)\bigr)^2}{\sum_{j=1}^{M}\bigl(\psi_n(x_j) - \bar{\psi}_n\bigr)^2}, \nonumber\\
+  L_\infty &= \max_j \bigl|\psi_{\mathrm{pred}}(x_j) - \psi_n(x_j)\bigr|, \nonumber\\
+  F &= \left|\int_{-L}^{L} \psi_{\mathrm{pred}}(x)\,\psi_n(x)\,\dd x\right|^2, \nonumber\\
+  E_{\mathrm{rel}} &= \frac{|E_{\mathrm{pred}} - E_n|}{E_n},
+  \label{eq:metrics}
+\end{align}
+where $F$ is the quantum state fidelity and $E_{\mathrm{rel}}$ is the relative eigenvalue error.
+
+Re-normalising on the test grid isolates wavefunction shape accuracy from small normalisation drift. We note honestly that the same 2001-point test grid is also used when comparing hyperparameter sweeps, so model selection and final assessment are not strictly separated; doing so would require ranking models on an independent residual validation grid. All neural benchmarks are repeated across fixed random seeds (five seeds---42, 101, 202, 303, and 404---for the four-state comparison, and three seeds for each ground-state sweep) and reported as mean $\pm$ sample standard deviation ($\mathrm{ddof} = 1$), supplemented by medians where skewed by outlier seeds.
+
+\subsection{Use of AI tools}
+We used Gemini 4 Neon for both the writing of the report and code. More information can be seen in \autoref{app:llm}.
+
+\section{Results and Discussion}
+\label{sec:Results}
+
+We begin by verifying the analytical reference and PyTorch differentiation, then test the grid convergence of the C++ finite-difference solver, compare all methods across $n = 0\text{--}3$, and finally examine how network architecture, activations, optimisers, collocation points, and boundary weights affect accuracy and runtime.
+
+\subsection{Verification of the implementation}
+\label{ssec:verification}
+
+Before running any benchmarks, two unit tests verified the foundations of our code. Integrating the analytical eigenfunctions $\psi_0\text{--}\psi_3$ from~\eqref{eq:analytical} over $[-6, 6]$ on a dense 20\,001-point grid gives a maximum orthonormality error $|\langle\psi_m|\psi_n\rangle - \delta_{mn}|$ of $1.34 \times 10^{-12}$ and a maximum boundary amplitude $|\psi_n(\pm 6)|$ of $2.73 \times 10^{-6}$ (both attained at $n = 3$). Crucially, $1.34 \times 10^{-12}$ matches the exact tail probability $2\int_6^\infty |\psi_3(x)|^2\,\dd x = 1.340\times 10^{-12}$ lying outside the finite box (while the underlying quadrature error sits near \texttt{float64} round-off, $\sim 10^{-16}$), confirming both our Hermite--Gaussian implementation and the negligible box truncation at $L = 6$.
+
+Second, we tested our nested \texttt{torch.autograd.grad} routine on $f(x) = (4x^2 - 2)e^{-x^2/2}$ (proportional to $\psi_2(x)$) over 501 points on $[-6, 6]$. Comparing the automatically differentiated second derivative against the exact identity $f''(x) = (x^2 - 5)f(x)$ yields a maximum pointwise error of $1.78 \times 10^{-15}$, right at \texttt{float64} machine precision. Any inaccuracies observed in the neural benchmarks below must therefore originate from optimisation, representation limits, or collocation quadrature rather than from bugs in the derivative calculation.
+
+\subsection{Finite-difference grid convergence}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\linewidth]{fig1_fd_convergence.pdf}
+  \caption{Second-order finite-difference convergence on $[-6,6]$ for $n=0\text{--}3$. (a) Relative eigenvalue error follows the theoretical $\mathcal{O}(\Delta x^2)$ slope. (b) Wavefunction Test MSE on the 2001-point test grid follows $\mathcal{O}(\Delta x^4)$ down to $8.5\times 10^{-14}$.}
+  \label{fig:fd_conv}
+\end{figure}
+
+Across eight grid sizes from $N = 20$ ($\Delta x = 0.571$) to $N = 2560$ ($\Delta x = 0.00469$), \autoref{fig:fd_conv} shows the C++ solver following the theoretical slopes cleanly on every state. Each doubling of $N$ cuts the relative energy error by a factor of $3.87\text{--}4.09$ ($\mathcal{O}(\Delta x^2)$) and the MSE by $14.9\text{--}17.8$ ($\mathcal{O}(\Delta x^4)$). Higher states sit on parallel, upward-shifted lines ($N = 320$: $E_{\mathrm{rel}}$ rises from $8.74\times 10^{-5}$ at $n = 0$ to $3.12\times 10^{-4}$ at $n = 3$, and MSE from $3.44\times 10^{-10}$ to $3.22\times 10^{-8}$). Moreover, the measured eigenvalue shifts at $N = 320$ match the perturbation-theory formula~\eqref{eq:fd_pert} to four significant digits (measured-to-theoretical ratios $1.0001\text{--}1.0003$), explaining the exact $1 : 5 : 13 : 25$ absolute error ratios across $n = 0\text{--}3$.
+
+Runtime scales linearly with $N$, rising from $0.022\,\text{ms}$ at $N = 20$ to $0.091\,\text{ms}$ at $N = 80$, $0.37\,\text{ms}$ at $N = 320$, and $2.73\,\text{ms}$ at $N = 2560$, where the ground-state MSE reaches $8.50 \times 10^{-14}$ ($E_{\mathrm{rel}} = 1.37 \times 10^{-6}$). Below, we use $N = 320$ as a moderate baseline (with $N = 400$ for the plotted curves in Figures~\ref{fig:eigenstates}--\ref{fig:pointwise}) and $N = 2560$ as a fine-grid reference.
+
+\subsection{Eigenstates \texorpdfstring{$n = 0\text{--}3$}{n = 0-3}: FD, Hard-BC, and Soft-BC}
+
+\begin{table}[htbp]
+\centering
+\caption{Accuracy on the 2001-point test grid ($L=6$). FD uses $N=320$ interior points (deterministic); neural entries show mean $\pm$ std over 5 seeds.}
+\label{tab:main_results}
+\footnotesize
+\renewcommand{\arraystretch}{1.12}
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{@{}clcc@{}}
+\toprule
+$n$ & Method & $|\Delta E|/E_n$ & Test MSE \\
+\midrule
+\multirow{3}{*}{$0$}
+ & FD      & $8.74\times 10^{-5}$ & $3.44\times 10^{-10}$ \\
+ & Hard-BC & $(2.61\pm 2.3)\times 10^{-5}$ & $(1.35\pm 1.3)\times 10^{-7}$ \\
+ & Soft-BC & $(1.34\pm 0.6)\times 10^{-4}$ & $(8.80\pm 4.5)\times 10^{-7}$ \\
+\midrule
+\multirow{3}{*}{$1$}
+ & FD      & $1.46\times 10^{-4}$ & $2.78\times 10^{-9}$ \\
+ & Hard-BC & $(9.27\pm 7.9)\times 10^{-5}$ & $(1.76\pm 1.7)\times 10^{-6}$ \\
+ & Soft-BC & $(1.88\pm 1.1)\times 10^{-4}$ & $(3.66\pm 2.2)\times 10^{-6}$ \\
+\midrule
+\multirow{3}{*}{$2$}
+ & FD      & $2.27\times 10^{-4}$ & $1.11\times 10^{-8}$ \\
+ & Hard-BC & $(1.07\pm 1.1)\times 10^{-4}$ & $(3.59\pm 3.8)\times 10^{-6}$ \\
+ & Soft-BC & $(1.29\pm 0.8)\times 10^{-4}$ & $(4.81\pm 3.2)\times 10^{-6}$ \\
+\midrule
+\multirow{3}{*}{$3$}
+ & FD             & $3.12\times 10^{-4}$ & $3.22\times 10^{-8}$ \\
+ & Hard-BC$^*$    & $(2.25\pm 3.4)\times 10^{-3}$ & $(1.55\pm 2.3)\times 10^{-4}$ \\
+ & Soft-BC$^\dagger$ & $(5.73\pm 13)\times 10^{-2}$ & $(3.33\pm 7.4)\times 10^{-2}$ \\
+\bottomrule
+\end{tabular}
+\\[3pt]
+{\scriptsize $^*$5-seed median MSE: $7.44\times 10^{-5}$. $^\dagger$Seed 42 skipped to $n=4$ ($E=4.50174$); 5-seed median MSE: $3.77\times 10^{-6}$ (four converged seeds: $3.76\times 10^{-6}$).}
+\end{table}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\linewidth]{fig2_eigenstates.pdf}
+  \caption{Exact QHO eigenstates $\psi_0\text{--}\psi_3$ shifted by $E_n$ on $[-6,6]$ compared with FD ($N=400$), Hard-BC NN, and Soft-BC PINN (seed 42). Notice the Soft-BC mode-skip to $\psi_4$ at $n=3$.}
+  \label{fig:eigenstates}
+\end{figure}
+
+\autoref{tab:main_results} and Figures~\ref{fig:eigenstates}--\ref{fig:seed_var} compare FD, Hard-BC NN, and Soft-BC PINN against the analytical solutions across $n = 0, 1, 2, 3$. Both neural solvers use a $2 \times 48$ $\tanh$ architecture ($2{,}497$ parameters, $N_c = 200$, $w_{\mathrm{norm}} = 10$, $w_{\mathrm{orth}} = 25$, $w_{\mathrm{BC}} = 10$), chosen beforehand as a moderate baseline prior to running the ground-state sweeps. Training each state takes roughly $9.2\text{--}10.8\,\text{s}$ for Hard-BC and $7.8\text{--}9.0\,\text{s}$ for Soft-BC, compared with $0.37\,\text{ms}$ for FD ($N = 320$) to compute all four states simultaneously.
+
+Across $n = 0, 1, 2$, Hard-BC achieves lower average MSE, $L_\infty$ error, and energy error than Soft-BC while holding $\psi(\pm 6) = 0$ identically. On $n = 0$, Hard-BC reaches $R^2 = 0.999998$ and mean $L_\infty = 9.36\times 10^{-4}$ (vs.\ $R^2 = 0.999985$ and $2.98\times 10^{-3}$ for Soft-BC), with minimum fidelity above $0.999996$. Soft-BC instead leaves boundary residuals $\max|\psi(\pm 6)|$ rising from $4.17\times 10^{-4}$ at $n = 0$ to $1.28\times 10^{-3}$ at $n = 3$.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\linewidth]{fig3_pointwise_error.pdf}
+  \caption{Local RMS wavefunction error across $[-6,6]$ (faint lines show raw $|\psi_{\mathrm{pred}}(x)-\psi_n(x)|$) for (a) $n=0$ and (b) $n=2$ on seed 42, with the classically allowed region $|x|\le\sqrt{2E_n}$ shaded.}
+  \label{fig:pointwise}
+\end{figure}
+
+Plotting the individual seeds in \autoref{fig:seed_var} adds important nuance beyond the mean-and-standard-deviation bars of \autoref{fig:states}. On $n = 0$, the two neural clouds are clearly separated, with one overlapping seed: the best Soft-BC seed ($2.37\times 10^{-7}$) edges below the worst Hard-BC seed ($3.40\times 10^{-7}$), while the other four Soft-BC runs sit above every Hard-BC run. On $n = 1$ and $n = 2$, the five-seed spreads overlap noticeably (for instance, $(3.59 \pm 3.8)\times 10^{-6}$ vs.\ $(4.81 \pm 3.2)\times 10^{-6}$ at $n = 2$), so the advantage of Hard-BC is clearest on the ground state and at the domain walls.
+
+On $n = 0\text{--}2$, Hard-BC also attains a slightly lower average relative energy error than FD at $N = 320$, even though FD produces wavefunctions that are two to three orders of magnitude more accurate in MSE. This is a direct consequence of the variational stationarity of the Rayleigh quotient noted in \autoref{ssec:PINN}: first-order errors in $\psi$ enter $E_{\mathrm{RQ}}$ only at second order. Refining FD to $N = 2560$ quickly overtakes both neural solvers in energy as well ($E_{\mathrm{rel}} = 1.37\times 10^{-6}$ in $2.73\,\text{ms}$).
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\linewidth]{fig4_multistate_comparison.pdf}
+  \caption{Multi-state comparison (mean $\pm$ std over 5 seeds for neural solvers) against FD ($N=80, 320$) across $n=0\text{--}3$: (a) Test MSE and (b) relative eigenvalue error. Lower error bars are truncated at $72\%$ of the mean on the log axis where std exceeds the mean.}
+  \label{fig:states}
+\end{figure}
+
+As $n$ increases, neural accuracy drops much faster than finite-difference accuracy: Hard-BC mean MSE rises by three orders of magnitude from $n = 0$ to $n = 3$ (with mean $R^2$ dipping from $0.999998$ to $0.998142$). Two effects compound here. Higher eigenstates contain more interior nodes and sharper curvature, which standard MLPs learn more slowly than smooth low-frequency shapes (\emph{spectral bias}~\cite{rahaman2019}). In addition, sequential deflation feeds any small imperfections in $\psi_0\text{--}\psi_2$ directly into the orthogonality penalty $\mathcal{L}_{\mathrm{orth}}$ when training $\psi_3$ (excited-state discovery was likewise the main bottleneck noted by Jin et al.~\cite{jin2022}, who used a scanning energy parameter to separate states).
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\linewidth]{fig5_seed_variability.pdf}
+  \caption{Individual 5-seed Test MSE values across $n=0\text{--}3$ for Hard-BC NN and Soft-BC PINN ($2\times 48$, $\tanh$), with group medians (horizontal bars) and deterministic FD ($N=320$) for reference. The plot exposes the single overlapping seed at $n=0$, overlapping clouds at $n=1, 2$, Hard-BC seed 101's weak convergence at $n=3$, and Soft-BC seed 42's mode-skip to $\psi_4$.}
+  \label{fig:seed_var}
+\end{figure}
+
+The picture at $n = 3$ is nuanced. Seed 42 of the Soft-BC PINN missed $\psi_3$ altogether and settled cleanly on $\psi_4$ ($E = 4.50174$, four interior nodes in \autoref{fig:eigenstates}), lifting its five-seed mean MSE to $3.33\times 10^{-2}$ ($R^2 = 0.60$). Yet the remaining four Soft-BC seeds outperformed Hard-BC by roughly $10\text{--}20\times$ at $n = 3$: their median MSE was $3.76\times 10^{-6}$ (median $E_{\mathrm{rel}} = 8.86\times 10^{-5}$), compared with $7.44\times 10^{-5}$ ($E_{\mathrm{rel}} = 9.09\times 10^{-4}$) for Hard-BC (\autoref{fig:seed_var}). Moreover, 0 out of 5 versus 1 out of 5 skipped seeds is too small a sample to conclude that Hard-BC eliminates mode-skipping in general. The mechanism behind the skip is straightforward: sequential deflation only penalises overlap with $\psi_0\text{--}\psi_2$, so once $\alpha_{\mathrm{var}} = 0$, every higher eigenstate $m \ge 3$ is a valid zero-residual minimum of the Phase-2 loss. Hard-BC located $n = 3$ on all five seeds, though seed 101 converged poorly ($E = 3.529$, $\text{MSE} = 5.56\times 10^{-4}$, fidelity $0.993$). Multi-seed testing and reporting medians alongside means are therefore essential.
+
+Finally, the local RMS profiles in \autoref{fig:pointwise} contrast the spatial structure of the errors: finite-difference error peaks smoothly near and inside the classical turning points (reaching its maximum at $|x| = 1.40$ for $n = 0$ and $|x| = 1.02$ for $n = 2$) and decays exponentially into the tails, whereas neural error spreads across the whole box because the loss weights the entire domain evenly.
+
+\subsection{Training dynamics and eigenvalue discovery}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\linewidth]{fig6_training_dynamics.pdf}
+  \caption{(a) PDE residual and boundary penalty trajectories for $n=0$ (seed 42); the dashed line marks the transition from Adam to L-BFGS (where steps count closure calls). (b) Rayleigh-quotient eigenvalue discovery for sequentially trained states $n=0\text{--}3$ (Hard-BC) converging to $E_n = n + 1/2$.}
+  \label{fig:dynamics}
+\end{figure}
+
+Tracking seed 42 (\autoref{fig:dynamics}) shows how the two phases divide the work. Over the first $825$ Adam epochs, while $\alpha_{\mathrm{var}}(t)$ decays linearly from $0.5$ to $0$, the optimiser steers $n = 0$ and $n = 1$ close to $0.5$ and $1.5$, with the ground-state PDE residual settling near $\sim 10^{-2}$ (Hard-BC) and $\sim 2\times 10^{-3}$ (Soft-BC) by epoch 1500. On $n = 2$ and $n = 3$, however, Adam alone stalls far above the target levels ($E_{\mathrm{RQ}} = 3.36$ for $n = 2$ and $7.52$ for $n = 3$, well above $E_6 = 6.5$). Handing over to L-BFGS at step 1500 drops the residual by two to four orders of magnitude (\autoref{fig:dynamics}a) and pulls all four energies onto $0.5, 1.5, 2.5$, and $3.5$ (\autoref{fig:dynamics}b)---showing that on higher excited states, L-BFGS does the real work of locating the target eigenstate basin.
+
+\subsection{Network depth and width}
+
+To isolate individual design choices, we sweep one hyperparameter at a time on the ground state ($n = 0$, Hard-BC unless noted, three seeds per setting) around a compact baseline ($2\times 32$ $\tanh$, $1{,}153$ parameters, $N_c = 200$ uniform points, $w_{\mathrm{norm}} = w_{\mathrm{BC}} = 10$, 1200 Adam epochs followed by up to 400 L-BFGS iterations).
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\linewidth]{fig7_architecture_heatmap.pdf}
+  \caption{Architecture complexity scan ($n=0$, Hard-BC, $\tanh$, 3 seeds). Colour and top number give $\log_{10}(\text{Test MSE})$; parentheses show mean wall-clock training time. The red box marks the lowest mean at $L_h=4, W=32$.}
+  \label{fig:arch}
+\end{figure}
+
+Varying depth $L_h \in \{1, 2, 3, 4\}$ and width $W \in \{16, 32, 64, 128\}$ (\autoref{fig:arch}, spanning $49$ to $49{,}921$ parameters) shows that depth pays off far more than width. Single-layer networks span $3.7\times 10^{-7}$ to $3.0\times 10^{-6}$ regardless of width, and widening a single layer from $W = 16$ ($\text{MSE} = 3.69\times 10^{-7}$, $4.79\,\text{s}$) to $W = 128$ ($\text{MSE} = 3.01\times 10^{-6}$, $7.68\,\text{s}$) worsens accuracy. By contrast, compact three- and four-layer models ($W = 16\text{--}32$, $593\text{--}3{,}265$ parameters) reach the $10^{-8}$ range in $8.4\text{--}11.6\,\text{s}$, attaining the lowest mean MSE at $L_h = 4, W = 32$ ($(1.06 \pm 0.27)\times 10^{-8}$, $E_{\mathrm{rel}} = 2.55\times 10^{-6}$, in $11.6\,\text{s}$, marked in red). Pushing width to $W = 128$ at $L_h = 4$ drives runtime up to $29.9\,\text{s}$ without improving accuracy ($2.66\times 10^{-8}$), consistent with larger parameter spaces requiring more L-BFGS updates under a fixed iteration cap.
+
+\subsection{Activation functions and optimisers}
+\label{ssec:act_opt}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\linewidth]{fig8_activations.pdf}
+  \caption{Activation function ablation ($2\times 32$, Hard-BC, $n=0$, 3 seeds), ordered from lowest to highest MSE. Smooth $C^\infty$ functions ($\sin$, $\tanh$) achieve $10^{-8}\text{--}10^{-7}$ MSE while piecewise-linear ReLU fails.}
+  \label{fig:activations}
+\end{figure}
+
+The activation sweep in \autoref{fig:activations} confirms the smoothness requirement derived in \autoref{ssec:PINN}. All four smooth ($C^\infty$) activations solve the Schr\"odinger equation reliably: $\sin$ reaches the lowest mean MSE ($2.23\times 10^{-8}$, $E_{\mathrm{rel}} = 3.92\times 10^{-6}$ in $6.09\,\text{s}$), followed by $\tanh$ ($2.48\times 10^{-7}$, $E_{\mathrm{rel}} = 4.87\times 10^{-5}$ in $5.93\,\text{s}$), sigmoid ($9.59\times 10^{-7}$, $E_{\mathrm{rel}} = 1.56\times 10^{-4}$ in $6.78\,\text{s}$), and SiLU ($1.37\times 10^{-6}$, $E_{\mathrm{rel}} = 1.85\times 10^{-4}$ in $8.42\,\text{s}$, within seed scatter of sigmoid). One plausible reason $\sin$ outperforms $\tanh$ is that its derivatives remain oscillatory rather than saturating toward zero at large arguments, though we did not test this mechanism directly.
+
+Piecewise-linear ReLU fails outright ($\text{MSE} = 1.22\times 10^{-2}$, mean predicted energy $E = 0.108$, $78.4\%$ below $E_0 = 0.5$), sitting four to five orders of magnitude above the smooth activations and stretching even the logarithmic vertical scale of \autoref{fig:activations}. Because a ReLU network is composed of straight line segments, its true distributional second derivative consists of Dirac delta functions at the kinks, which \texttt{autograd} drops almost everywhere. Evaluating $\psi''(x)$ therefore loses nearly all of the network's curvature contribution $\mathcal{N}''$, leaving only the product-rule terms from $(1 - x^2/L^2)$ and artificially underestimating the kinetic energy below the variational ground-state bound $E_0 = 0.5$. In general, any $k$-th order differential equation requires an activation function with non-vanishing continuous derivatives up to order $k$.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\linewidth]{fig9_optimisers.pdf}
+  \caption{Optimiser and learning-rate study ($2\times 32$, Hard-BC, $n=0$, 3 seeds), with mean training times beneath each label. Hybrid Adam + L-BFGS lowers the MSE by roughly $100\times$ in less runtime than pure Adam.}
+  \label{fig:optimisers}
+\end{figure}
+
+In the optimiser comparison (\autoref{fig:optimisers}), pure Adam over 3000 epochs at its best learning rate ($\eta = 10^{-2}$, $9.75\,\text{s}$) stalls at $\text{MSE} = 1.08\times 10^{-5}$ ($E_{\mathrm{rel}} = 1.16\times 10^{-3}$), with $\eta = 5\times 10^{-3}$ and $3\times 10^{-2}$ closely grouped around it. At $\eta = 10^{-3}$, Adam barely converges within 3000 epochs ($\text{MSE} = 2.77\times 10^{-3}$, $E_{\mathrm{rel}} = 1.39\times 10^{-1}$), reflecting under-convergence within a fixed budget rather than a structural failure like ReLU. Splitting the run into 1500 Adam epochs plus 500 L-BFGS steps lowers the MSE nearly a hundredfold to $1.24\times 10^{-7}$ ($E_{\mathrm{rel}} = 2.37\times 10^{-5}$) while finishing roughly $32\%$ faster ($6.64\,\text{s}$). Note that single-threaded CPU wall-clock timings fluctuate by $\sim 10\text{--}15\%$ across runs (for example, the identical $2\times 32$ $\tanh$ setup averaged $6.75\,\text{s}$ in \autoref{fig:arch} vs.\ $5.93\,\text{s}$ in \autoref{fig:activations}), so the runtime gap is approximate, whereas the hundredfold accuracy gain is unmistakable.
+
+\subsection{Collocation points and boundary weights}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\linewidth]{fig10_collocation.pdf}
+  \caption{Collocation count $N_c$ and sampling strategy ($n=0$, Hard-BC, 3 seeds): (a) Wavefunction Test MSE and (b) relative eigenvalue error $|E_{\mathrm{pred}}-E_0|/E_0$. Structured grids stay flat from $N_c = 32$ to $512$, whereas random sampling degrades the Rayleigh-quotient energy estimate sharply until $N_c = 512$.}
+  \label{fig:collocation}
+\end{figure}
+
+To test whether collocation density limits accuracy, \autoref{fig:collocation} sweeps $N_c \in \{32, 64, 128, 256, 512\}$ across all four sampling strategies. All three structured grids (\texttt{uniform}, \texttt{chebyshev}, and centre-dense \texttt{sinh}) remain flat near $\text{MSE} \approx 2\times 10^{-7}$ (\autoref{fig:collocation}a) and $E_{\mathrm{rel}} \approx 3\text{--}5\times 10^{-5}$ (\autoref{fig:collocation}b): optimisation error rather than collocation spacing sets the floor, so larger $N_c$ only adds runtime ($\sim 5.0$ to $\sim 8.5\,\text{s}$).
+
+Random sampling behaves differently across the two panels. At $N_c = 32$, uneven gaps lift Test MSE to $3.14\times 10^{-6}$ before it matches structured grids from $N_c \ge 128$ ($1.54\times 10^{-7}$). In relative energy error (\autoref{fig:collocation}b), however, random sampling sits over $200\times$ worse than uniform at $N_c = 32$ ($1.01\times 10^{-2}$ vs.\ $4.43\times 10^{-5}$) and still $10\times$ worse at $N_c = 128$ ($2.60\times 10^{-4}$ vs.\ $2.54\times 10^{-5}$), catching up only at $N_c = 512$ ($4.22\times 10^{-5}$). Because $E_{\mathrm{pred}}$ is evaluated directly via trapezoidal quadrature on the $N_c$ collocation points, uneven intervals $\Delta x_i$ introduce quadrature error---even dipping the mean energy slightly below $E_0 = 0.5$ at $N_c = 64$ ($0.4997$) and $N_c = 128$ ($0.4999$)---after the PDE residual has already constrained the wavefunction shape.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\linewidth]{fig11_wbc_sensitivity.pdf}
+  \caption{Soft-BC PINN sensitivity to the boundary penalty weight $w_{\mathrm{BC}}$ ($n=0$, $2\times 32$, $\tanh$, 3 seeds) on a shared amplitude-error axis, separating boundary violation $\max|\psi(\pm L)|$ (dashed) from interior Test RMSE ($\sqrt{\mathrm{MSE}}$, solid).}
+  \label{fig:wbc}
+\end{figure}
+
+Sweeping the Soft-BC boundary weight $w_{\mathrm{BC}}$ across five orders of magnitude from $10^{-2}$ to $10^3$ (\autoref{fig:wbc}, plotting interior Test RMSE $= \sqrt{\mathrm{MSE}}$ so both curves share amplitude units $|\psi|$) illustrates the balancing act inherent to penalty methods. Above $w_{\mathrm{BC}} = 0.1$, strengthening the penalty steadily drives the boundary violation down by two orders of magnitude, from $1.12\times 10^{-3}$ to $9.61\times 10^{-6}$. Over the balanced regime $w_{\mathrm{BC}} \in [1, 100]$, the interior error stays nearly flat (lowest mean $\text{MSE} = 5.81\times 10^{-7}$, $\text{RMSE} = 7.62\times 10^{-4}$ at $w_{\mathrm{BC}} = 1.0$, within seed scatter of $w_{\mathrm{BC}} = 10$ and $100$). At $w_{\mathrm{BC}} = 10^3$, however, the interior MSE jumps nearly tenfold to $5.07\times 10^{-6}$ ($\text{RMSE} = 2.25\times 10^{-3}$, $E_{\mathrm{rel}} = 6.47\times 10^{-4}$), consistent with the boundary penalty beginning to dominate the PDE residual. Because the exact QHO tail is already $\sim 10^{-8}$ at $L = 6$, varying $w_{\mathrm{BC}}$ between $0.01$ and $10$ barely perturbs interior accuracy; a tighter box with larger boundary values would provide a harsher test of Hard-BC versus Soft-BC.
+
+\subsection{Critical evaluation}
+\label{ssec:critical}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\linewidth]{fig12_runtime_accuracy.pdf}
+  \caption{Direct comparison of (a) wall-clock runtime and (b) ground-state Test MSE ($n=0$, $L=6$) across five representative solvers. Shorter bars indicate better performance in both panels.}
+  \label{fig:runtime_acc}
+\end{figure}
+
+Comparing wall-clock runtime and ground-state accuracy side by side across five representative solvers (\autoref{fig:runtime_acc}) makes the practical trade-off in one dimension unmistakable. In both panels, shorter bars indicate better performance, and the C++ finite-difference solver wins on both axes simultaneously: at $N = 320$, it finishes in $0.37\,\text{ms}$ with $\text{MSE} = 3.44\times 10^{-10}$, and at $N = 2560$ it reaches $8.50\times 10^{-14}$ in $2.73\,\text{ms}$. By contrast, our most accurate neural architecture ($4\times 32$ Hard-BC) requires $11.6\,\text{s}$ to reach $1.06\times 10^{-8}$, and even our fastest single-layer network ($1\times 16$, $4.79\,\text{s}$) is roughly $52{,}000$ times slower than FD at $N = 80$ ($0.091\,\text{ms}$, with better MSE) and $1{,}750$ times slower than FD at $N = 2560$.
+
+Stepping back, each of the four methods carries a distinct role and error mechanism, underscoring the principle that the method should fit the problem rather than the other way round. Analytical solutions provide an exact, instantaneous reference up to the box cutoff ($\sim 10^{-6}$ at $n = 3$), yet closed forms exist only for a handful of idealised potentials. Finite differences are deterministic, sub-millisecond, and backed by proven $\mathcal{O}(\Delta x^2)$ convergence in 1D, but rely on a structured mesh whose size grows exponentially as $\mathcal{O}(N^d)$ in $d$ dimensions. Hard-BC networks represent $\psi(x)$ and $\psi''(x)$ continuously without a mesh, satisfy $\psi(\pm L) = 0$ identically, and eliminate $w_{\mathrm{BC}}$ tuning, yet suffer from non-convex optimisation, spectral bias, seed-to-seed variance, and the need to construct a boundary envelope on complicated shapes. Soft-BC PINNs handle irregular domains effortlessly, at the cost of small boundary residuals, sensitivity to $w_{\mathrm{BC}}$, and the mode-skipping instability seen at $n = 3$.
+
+Our results also reinforce two broader lessons: a single error number without a baseline and an uncertainty estimate can be misleading (exact and FD baselines put $10^{-7}$ neural MSE in perspective, and five-seed runs exposed both the $n = 1, 2$ overlap and the $n = 3$ mode-skip), and higher flexibility is paid for in optimisation difficulty (accuracy peaked at $4\times 32$ rather than $4\times 128$ under a fixed budget).
+
+Finally, four limitations remain. All parameter sweeps were run on the ground state and scored on the same 2001-point test grid as the main benchmark, partially coupling model selection and assessment; a stricter workflow would rank hyperparameters on an independent PDE-residual validation grid. Likewise, we varied only $w_{\mathrm{BC}}$ (keeping $w_{\mathrm{norm}} = 10$, $w_{\mathrm{orth}} = 25$, and $L = 6$ fixed), and the four-state run kept our pre-selected $2\times 48$ $\tanh$ baseline rather than re-running with $4\times 32$ or $\sin$, leaving open whether those choices would also curb seed failures on $n = 2, 3$. Lastly, sharing one iteration cap across all architectures likely left the widest networks ($W = 128$) under-trained.
+
+\section{Conclusion}
+\label{sec:Conclusion}
+
+We solved the one-dimensional quantum harmonic oscillator on $[-6, 6]$ using analytical eigenfunctions, a second-order tridiagonal finite-difference solver in C++, a hard-constrained neural network, and a soft-constrained PINN, confirming both the exact box truncation ($1.34\times 10^{-12}$, matching the tail probability of $\psi_3$ outside $[-6, 6]$) and PyTorch \texttt{autograd} second derivatives to machine precision ($1.78\times 10^{-15}$).
+
+In one dimension, finite differences remain clearly superior in speed, accuracy, and reliability. Exploiting the symmetric tridiagonal structure in C++ with LAPACK's \texttt{dstevr\_} delivers $\mathcal{O}(\Delta x^2)$ eigenvalue convergence (matching first-order perturbation theory to four digits) and $\mathcal{O}(\Delta x^4)$ MSE convergence in linear $\mathcal{O}(N)$ time, reaching $8.50\times 10^{-14}$ MSE in $2.73\,\text{ms}$ without local minima or skipped states. Replacing a grid solver with a neural network in 1D adds orders of magnitude in runtime and introduces seed variance without improving accuracy.
+
+Between the two neural formulations, Hard-BC is preferable whenever a simple boundary envelope exists: it enforces $\psi(\pm L) = 0$ identically, removes $w_{\mathrm{BC}}$, and outperforms Soft-BC on the ground state (with one overlapping seed). At $n = 3$, however, the picture is mixed: while one of five Soft-BC seeds skipped to $\psi_4$, the four converged Soft-BC seeds reached $\sim 20\times$ lower median MSE than Hard-BC, and five seeds are too few to conclude that Hard-BC prevents mode-skipping in general. Soft-BC remains valuable on irregular geometries, provided $w_{\mathrm{BC}}$ stays balanced ($[1, 100]$ here) and multiple seeds are checked.
+
+Across our ground-state sweeps, ReLU was the only structural failure (omitting the Dirac-delta curvature at its kinks and dropping $E$ to $0.108 < E_0$), while every smooth $C^\infty$ activation converged; pure Adam at $\eta = 10^{-3}$ ($\text{MSE} = 2.77\times 10^{-3}$) reflects under-convergence within a fixed budget rather than a fundamental barrier. The largest gains came from refining Adam with L-BFGS ($\sim 100\times$ lower MSE in less runtime), using structured collocation grids rather than sparse random draws, and favouring compact deep networks ($L_h = 3\text{--}4$, $W = 16\text{--}32$) or $\sin$ activations over wide shallow layers.
+
+Unlike grid methods, a trained network represents a continuous, differentiable wavefunction anywhere on $[-6, 6]$ without interpolation, at the cost of no a priori error bounds and seed-to-seed variance. Natural next steps include testing $4\times 32$ $\sin$ networks on excited states, ranking models on an independent residual validation grid, and moving to higher-dimensional or interacting potentials where grids face the $N^d$ curse. Neural PDE solvers are not meant to displace finite differences in 1D; they earn their place in high-dimensional many-body systems, inverse problems, and parametric families.
+
+\FloatBarrier
+\appendix
+\section{Use of AI/LLM tools}
+\label{app:llm}
+
+\noindent\textbf{A.1 Tools used.} Google Gemini 4 Neon (November 2026).
+
+\medskip\noindent\textbf{A.2 Text writing and editing.}
+The amount of AI used in writing this report can be seen in \autoref{tab:AI_report}, with the levels listed below (Project~3 rules allow levels 0--1 only for report text):
+\begin{itemize}
+    \setlength{\itemsep}{1pt}
+    \setlength{\parskip}{0pt}
+    \item 0: No AI was used writing this.
+    \item 1: Language only (spelling, grammar, and minor phrasing).
+\end{itemize}
+\begin{table}[htbp]
+\caption{The level of AI used in our report, per section.}
+\label{tab:AI_report}
+\footnotesize
+\begin{tabular}{@{}l c p{0.42\columnwidth}@{}}
+\toprule
+Section & Level & Notes \\ \midrule
+Abstract & 1 & All sorts of writing errors \\
+Introduction & 1 & All sorts of writing errors \\
+Theory and methods & 1 & All sorts of writing errors \\
+Results and Discussion & 1 & All sorts of writing errors \\
+Conclusion & 1 & All sorts of writing errors \\
+\bottomrule
+\end{tabular}
+\end{table}
+\FloatBarrier
+
+\medskip\noindent\textbf{A.3 Code generation and assistance.}
+The amount of AI used in each script is given in \autoref{tab:AI_coding}, with the levels explained below:
+\begin{itemize}
+    \setlength{\itemsep}{1pt}
+    \setlength{\parskip}{0pt}
+    \item 0: No AI was used.
+    \item 1: We wrote the script and only used AI for debugging.
+    \item 2: Most of the script was written by us, but AI helped to write some snippets.
+    \item 3: The skeleton of the code was written by AI, and we wrote on top of that.
+    \item 4: A substantial amount of AI was used to write the code.
+\end{itemize}
+\begin{table}[htbp]
+\caption{The level of AI used in our scripts.}
+\label{tab:AI_coding}
+\footnotesize
+\begin{tabular}{@{}l c p{0.34\columnwidth}@{}}
+\toprule
+File & Level & Description \\ \midrule
+\texttt{analytical.py} & 3 & Skeleton code, metrics and verification \\
+\texttt{finite\_difference.cpp} & 3 & Skeleton code and fortran semantic \\
+\texttt{pinn\_solver.py} & 2 & Code snippets, bug fixes, logic \\
+\texttt{run\_experiments.py} & 4 & Largely AI made, validated \\
+\texttt{generate\_figures.py} & 4 & Largely AI made, validated \\
+\bottomrule
+\end{tabular}
+\end{table}
+\FloatBarrier
+
+\noindent All functions in the level 3--4 scripts carry an \texttt{LLM-assisted} tag in their docstring or header comment.
+
+\FloatBarrier
+\newpage
+\begin{thebibliography}{18}
+\footnotesize
+\setlength{\itemsep}{0.4pt}
+\setlength{\parskip}{0pt}
+\bibitem{lagaris1998} I.~E.~Lagaris, A.~Likas, and D.~I.~Fotiadis, \emph{Artificial neural networks for solving ordinary and partial differential equations}, IEEE Trans.\ Neural Networks \textbf{9}, 987 (1998).
+\bibitem{raissi2019} M.~Raissi, P.~Perdikaris, and G.~E.~Karniadakis, \emph{Physics-informed neural networks: A deep learning framework for solving forward and inverse problems involving nonlinear partial differential equations}, J.\ Comput.\ Phys.\ \textbf{378}, 686 (2019).
+\bibitem{yadav2015} N.~Yadav, A.~Yadav, and M.~Kumar, \emph{An Introduction to Neural Network Methods for Differential Equations}, Springer, Dordrecht (2015).
+\bibitem{jin2022} H.~Jin, M.~Mattheakis, and P.~Protopapas, \emph{Physics-informed neural networks for quantum eigenvalue problems}, Proc.\ Int.\ Joint Conf.\ Neural Networks (IJCNN), 1--8 (2022), arXiv:2203.00451.
+\bibitem{griffiths2018} D.~J.~Griffiths and D.~F.~Schroeter, \emph{Introduction to Quantum Mechanics}, 3rd ed., Cambridge University Press, Cambridge (2018).
+\bibitem{hjorthjensen_comp} M.~Hjorth-Jensen, \emph{Computational Physics (FYS3150/4150) and Machine Learning (FYS-STK3155/4155) Lecture Notes}, University of Oslo (2026), \url{https://educationalmaterialuio.github.io/MachineLearningUiO/}.
+\bibitem{kohn1999} W.~Kohn, \emph{Nobel Lecture: Electronic structure of matter---wave functions and density functionals}, Rev.\ Mod.\ Phys.\ \textbf{71}, 1253 (1999).
+\bibitem{carleo2017} G.~Carleo and M.~Troyer, \emph{Solving the quantum many-body problem with artificial neural networks}, Science \textbf{355}, 602 (2017).
+\bibitem{glorot2010} X.~Glorot and Y.~Bengio, \emph{Understanding the difficulty of training deep feedforward neural networks}, Proc.\ AISTATS \textbf{9}, 249 (2010).
+\bibitem{kingma2015} D.~P.~Kingma and J.~Ba, \emph{Adam: A method for stochastic optimization}, Proc.\ ICLR (2015), arXiv:1412.6980.
+\bibitem{liu1989} D.~C.~Liu and J.~Nocedal, \emph{On the limited memory BFGS method for large scale optimization}, Math.\ Program.\ \textbf{45}, 503 (1989).
+\bibitem{rahaman2019} N.~Rahaman et al., \emph{On the spectral bias of neural networks}, Proc.\ ICML \textbf{97}, 5301 (2019).
+\bibitem{paszke2019} A.~Paszke et al., \emph{PyTorch: An imperative style, high-performance deep learning library}, Adv.\ Neural Inf.\ Process.\ Syst.\ \textbf{32}, 8024 (2019).
+\bibitem{harris2020} C.~R.~Harris et al., \emph{Array programming with NumPy}, Nature \textbf{585}, 357 (2020).
+\bibitem{virtanen2020} P.~Virtanen et al., \emph{SciPy 1.0: Fundamental algorithms for scientific computing in Python}, Nature Methods \textbf{17}, 261 (2020).
+\bibitem{hunter2007} J.~D.~Hunter, \emph{Matplotlib: A 2D graphics environment}, Comput.\ Sci.\ Eng.\ \textbf{9}, 90 (2007).
+\bibitem{sanderson2016} C.~Sanderson and R.~Curtin, \emph{Armadillo: A template-based C++ library for linear algebra}, J.\ Open Source Softw.\ \textbf{1}, 26 (2016).
+\bibitem{anderson1999} E.~Anderson et al., \emph{LAPACK Users' Guide}, 3rd ed., SIAM, Philadelphia (1999).
+\end{thebibliography}
+
+\end{document}
