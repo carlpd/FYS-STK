@@ -1,16 +1,17 @@
-
-
 from __future__ import annotations
 
+import csv
 import json
 import os
+import subprocess
 import sys
 import time
-from concurrent.futures import ProcessPoolExecutor, as_completed
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 import numpy as np
 import torch
+from scipy.interpolate import CubicSpline
 
 # Ensure local imports work regardless of working directory
 CODE_DIR = Path(__file__).resolve().parent
@@ -20,11 +21,11 @@ RESULTS_DIR.mkdir(parents=True, exist_ok=True)
 if str(CODE_DIR) not in sys.path:
     sys.path.insert(0, str(CODE_DIR))
 
-from analytical import analytical_energy, analytical_wavefunction, verify_analytical
-from finite_difference import (
-    evaluate_fd_on_test_grid,
-    run_fd_convergence_study,
-    solve_qho_fd,
+from analytical import (
+    analytical_energy,
+    analytical_wavefunction,
+    compute_metrics,
+    verify_analytical,
 )
 from pinn_solver import evaluate_model_on_grid, train_eigenstate, verify_autograd
 
@@ -32,13 +33,82 @@ L = 6.0
 X_TEST = np.linspace(-L, L, 2001, dtype=np.float64)
 
 
+def run_cpp_fd_study(x_test: np.ndarray, n_states: int = 4) -> tuple[list[dict[str, object]], dict[str, dict[str, list[float]]]]:
+    """
+    LLM-assisted.
+    Build (if needed) and execute the C++ Armadillo + LAPACK dstevr_ FD solver,
+    then load its CSV outputs and evaluate accuracy on the independent test grid.
+    """
+    exe_name = "finite_difference.exe" if os.name == "nt" else "finite_difference"
+    exe_path = CODE_DIR / exe_name
+    cpp_path = CODE_DIR / "finite_difference.cpp"
+
+    if not exe_path.exists() or cpp_path.stat().st_mtime > exe_path.stat().st_mtime:
+        subprocess.run(
+            [
+                "g++", "-O3", "-std=c++17", str(cpp_path),
+                "-o", str(exe_path), "-larmadillo", "-lopenblas",
+            ],
+            cwd=str(CODE_DIR),
+            check=True,
+        )
+
+    subprocess.run([str(exe_path)], cwd=str(CODE_DIR), check=True)
+
+    conv_rows: list[dict[str, object]] = []
+    conv_csv = RESULTS_DIR / "fd_cpp_convergence.csv"
+    with open(conv_csv, "r", encoding="utf-8") as f:
+        reader = csv.DictReader(f)
+        for row in reader:
+            N = int(row["N_interior"])
+            dx = float(row["dx"])
+            energies = [float(row[f"E{n}"]) for n in range(n_states)]
+            elapsed_s_mean = float(row["elapsed_ms_mean"]) * 1e-3
+            elapsed_s_std = float(row["elapsed_ms_std"]) * 1e-3
+
+            psi_data = np.loadtxt(RESULTS_DIR / f"fd_cpp_psi_N{N}.csv", delimiter=",", skiprows=1)
+            x_fd = psi_data[:, 0]
+
+            metrics_list = []
+            for n in range(n_states):
+                psi_fd = psi_data[:, n + 1]
+                psi_pred = CubicSpline(x_fd, psi_fd)(x_test)
+                psi_true = analytical_wavefunction(x_test, n)
+                m = compute_metrics(x_test, psi_pred, psi_true, energies[n], analytical_energy(n))
+                m["n"] = n
+                metrics_list.append(m)
+
+            conv_rows.append(
+                {
+                    "N_interior": N,
+                    "dx": dx,
+                    "elapsed_s_mean": elapsed_s_mean,
+                    "elapsed_s_std": elapsed_s_std,
+                    "states": metrics_list,
+                }
+            )
+
+    idx_plot = np.linspace(0, len(x_test) - 1, 601, dtype=int)
+    x_plot = x_test[idx_plot]
+    fd_plot_waves: dict[str, dict[str, list[float]]] = {}
+    for N_rep in [80, 400]:
+        psi_data = np.loadtxt(RESULTS_DIR / f"fd_cpp_psi_N{N_rep}.csv", delimiter=",", skiprows=1)
+        x_fd = psi_data[:, 0]
+        fd_plot_waves[str(N_rep)] = {
+            str(n): CubicSpline(x_fd, psi_data[:, n + 1])(x_plot).tolist()
+            for n in range(n_states)
+        }
+
+    return conv_rows, fd_plot_waves
+
+
 def _worker_init() -> None:
-    """Restrict each worker process to 1 thread for fair wall-clock timings."""
+    """LLM-assisted. Restrict each worker process to 1 thread for fair wall-clock timings."""
     torch.set_num_threads(1)
 
 
 def _run_four_states_seed(args: tuple[str, int, bool]) -> dict[str, object]:
-    """Train eigenstates n = 0, 1, 2, 3 sequentially for a given mode and seed."""
+    """LLM-assisted. Train eigenstates n = 0, 1, 2, 3 sequentially for a given mode and seed."""
     mode, seed, record_history = args
     torch.set_num_threads(1)
     models = []
@@ -92,7 +162,7 @@ def _run_four_states_seed(args: tuple[str, int, bool]) -> dict[str, object]:
 
 
 def _run_single_config(kwargs: dict[str, object]) -> dict[str, object]:
-    """Worker helper for single-state (n=0) hyperparameter scans."""
+    """LLM-assisted. Worker helper for single-state (n=0) hyperparameter scans."""
     torch.set_num_threads(1)
     tag = kwargs.pop("tag")
     model, info = train_eigenstate(n_target=0, L=L, **kwargs)
@@ -116,7 +186,7 @@ def _run_single_config(kwargs: dict[str, object]) -> dict[str, object]:
 
 
 def aggregate_by_tag(records: list[dict[str, object]]) -> dict[str, dict[str, object]]:
-    """Aggregate multi-seed records by tag into mean, std, median, and raw values."""
+    """LLM-assisted. Aggregate multi-seed records by tag into mean, std, median, and raw values."""
     grouped: dict[str, list[dict[str, object]]] = {}
     for r in records:
         grouped.setdefault(str(r["tag"]), []).append(r)
@@ -142,6 +212,7 @@ def aggregate_by_tag(records: list[dict[str, object]]) -> dict[str, dict[str, ob
 
 
 def main() -> None:
+    """LLM-assisted."""
     t_start = time.perf_counter()
     print("=" * 72)
     print("Project 3 (Path A): 1D Quantum Harmonic Oscillator (L = 6)")
@@ -168,29 +239,14 @@ def main() -> None:
     print(f"  Autograd d^2/dx^2 max abs err      : {ver_ag['autograd_d2_max_err']:.2e}")
 
     # ------------------------------------------------------------------
-    # 1. Finite Difference convergence study
+    # 1. Finite Difference convergence study (C++ Armadillo + LAPACK dstevr_)
     # ------------------------------------------------------------------
-    print("\n[1/7] Running Finite Difference convergence study...")
-    fd_conv = run_fd_convergence_study(
-        L=L,
-        grid_sizes=[20, 40, 80, 160, 320, 640, 1280, 2560],
-        n_states=4,
-        x_test=X_TEST,
-    )
+    print("\n[1/7] Running C++ Finite Difference convergence study...")
+    fd_conv, fd_plot_waves = run_cpp_fd_study(x_test=X_TEST, n_states=4)
     all_results["fd_convergence"] = fd_conv
 
-    # Save representative FD wavefunctions (N=80 and N=400) for plotting
     idx_plot = np.linspace(0, len(X_TEST) - 1, 601, dtype=int)
     x_plot = X_TEST[idx_plot]
-    from scipy.interpolate import CubicSpline
-
-    fd_plot_waves = {}
-    for N_rep in [80, 400]:
-        fd_res = solve_qho_fd(L=L, N_interior=N_rep, n_states=4)
-        fd_plot_waves[str(N_rep)] = {
-            str(n): CubicSpline(fd_res["x"], fd_res["wavefunctions"][n])(x_plot).tolist()
-            for n in range(4)
-        }
     all_results["x_plot"] = x_plot.tolist()
     all_results["analytical_plot"] = {
         str(n): analytical_wavefunction(x_plot, n).tolist() for n in range(4)
@@ -199,8 +255,8 @@ def main() -> None:
     for row in fd_conv:
         m0 = row["states"][0]
         print(
-            f"  FD N={row['N_interior']:4d} (dx={row['dx']:.4f}): "
-            f"E0_rel={m0['E_rel_err']:.2e}, MSE0={m0['mse']:.2e}, t={row['elapsed_s_mean']*1e3:.2f}ms"
+            f"  FD (C++) N={row['N_interior']:4d} (dx={row['dx']:.4f}): "
+            f"E0_rel={m0['E_rel_err']:.2e}, MSE0={m0['mse']:.2e}, t={row['elapsed_s_mean']*1e3:.3f}ms"
         )
 
     max_workers = min(6, os.cpu_count() or 4)

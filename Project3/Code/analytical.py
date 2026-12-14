@@ -1,5 +1,3 @@
-
-
 from __future__ import annotations
 
 import math
@@ -8,14 +6,16 @@ from scipy.special import eval_hermite
 
 
 def analytical_energy(n: int) -> float:
-    """Return exact eigenvalue E_n = n + 0.5 for quantum number n >= 0."""
+    """LLM-assisted. Return exact eigenvalue E_n = n + 0.5 for quantum number n >= 0."""
     if n < 0:
         raise ValueError(f"Quantum number n must be non-negative, got {n}.")
     return float(n) + 0.5
 
 
 def analytical_wavefunction(x: np.ndarray, n: int) -> np.ndarray:
-    """Evaluate the exact normalized n-th QHO eigenfunction psi_n(x)."""
+    """LLM-assisted. Evaluate the exact normalized n-th QHO eigenfunction psi_n(x)."""
+    if n < 0:
+        raise ValueError(f"Quantum number n must be non-negative, got {n}.")
     x = np.asarray(x, dtype=np.float64)
     norm = 1.0 / math.sqrt((2.0**n) * math.factorial(n) * math.sqrt(math.pi))
     return norm * eval_hermite(n, x) * np.exp(-0.5 * x**2)
@@ -23,6 +23,7 @@ def analytical_wavefunction(x: np.ndarray, n: int) -> np.ndarray:
 
 def align_sign(psi_pred: np.ndarray, psi_true: np.ndarray) -> np.ndarray:
     """
+    LLM-assisted.
     Resolve the global +/-1 phase ambiguity of real eigenfunctions by aligning
     the sign of psi_pred to have a non-negative inner product with psi_true.
     """
@@ -39,6 +40,7 @@ def compute_metrics(
     E_true: float,
 ) -> dict[str, float]:
     """
+    LLM-assisted.
     Compute accuracy metrics comparing a predicted eigenpair against the exact solution.
 
     Returns MSE, L_inf (max absolute error), R^2 score, overlap fidelity |<pred|true>|^2,
@@ -76,7 +78,7 @@ def compute_metrics(
 
 
 def verify_analytical(L: float = 6.0, n_states: int = 4) -> dict[str, float]:
-    """Verify orthonormality and boundary decay of exact QHO states on [-L, L]."""
+    """LLM-assisted. Verify orthonormality and boundary decay of exact QHO states on [-L, L]."""
     x = np.linspace(-L, L, 20001)
     states = [analytical_wavefunction(x, n) for n in range(n_states)]
     max_orth_err = 0.0

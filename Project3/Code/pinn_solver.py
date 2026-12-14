@@ -1,8 +1,5 @@
-
-
 from __future__ import annotations
 
-import math
 import time
 import numpy as np
 import torch
@@ -93,7 +90,7 @@ def sample_collocation_points(
       - 'uniform'   : evenly spaced grid on [-L, L]
       - 'random'    : random uniform draws in (-L, L) plus endpoints -L, L
       - 'chebyshev' : Chebyshev-Gauss-Lobatto nodes mapped to [-L, L]
-      - 'gaussian'  : denser near x=0 (tanh-mapped grid) where QHO states live
+      - 'gaussian'  : denser near x=0 (sinh-mapped grid) where QHO states live
     """
     rng = np.random.default_rng(seed)
     if placement == "uniform":
@@ -231,11 +228,9 @@ def train_eigenstate(
         # Exact Rayleigh quotient from operator H
         E_rq = torch.sum(w_col * psi * H_psi) / (norm_sq + 1e-12)
 
-        # Residual normalized by norm_sq so the optimizer cannot cheat by shrinking psi
-        residual = H_psi - E_rq.detach() * psi
-        # Using E_rq (with gradient) in residual allows joint optimization of E and psi
-        residual_joint = H_psi - E_rq * psi
-        loss_pde = torch.sum(w_col * residual_joint**2) / (2.0 * L)
+        # Joint PDE residual (gradient flows through both psi and E_rq)
+        residual = H_psi - E_rq * psi
+        loss_pde = torch.sum(w_col * residual**2) / (2.0 * L)
 
         loss_norm = (norm_sq - 1.0) ** 2
 

@@ -8,6 +8,17 @@
 #include <string>
 #include <vector>
 
+/*
+ * Direct C/C++ interface to the Fortran LAPACK routine DSTEVR (bundled in OpenBLAS):
+ *   d   = double precision (64-bit float)
+ *   st  = symmetric tridiagonal matrix
+ *   evr = selected eigenvalues & eigenvectors (for a small subset with range == 'I'
+ *         and iu < n, LAPACK routes dstevr_ to bisection dstebz + inverse iteration dstein)
+ *   _   = trailing underscore added by Fortran compilers to symbol names
+ *
+ * Fortran passes all arguments by reference, so every scalar is passed as a pointer.
+ * `extern "C"` disables C++ name mangling so the linker finds the Fortran symbol.
+ */
 extern "C" {
 void dstevr_(
     const char* jobz,   // 'V': compute eigenvalues AND eigenvectors ('N': eigenvalues only)
@@ -41,8 +52,10 @@ struct FDResult {
 };
 
 /**
+ * LLM-assisted.
  * Solve the 1D QHO on [-L, L] with N_interior interior grid points in O(N) memory
- * using Armadillo vectors and LAPACK's tridiagonal MRRR solver (dstevr_).
+ * using Armadillo vectors and LAPACK's tridiagonal routine dstevr_
+ * (bisection and inverse iteration for the lowest n_states < N_interior eigenpairs).
  */
 FDResult solve_qho_fd(double L, arma::uword N_interior, arma::uword n_states) {
     using clock = std::chrono::steady_clock;
@@ -102,12 +115,13 @@ FDResult solve_qho_fd(double L, arma::uword N_interior, arma::uword n_states) {
 
     arma::vec eigvals = w.head(n_states);
 
-    // Embed boundary zeros and normalize in continuous L2 norm via trapezoidal rule
+    // Embed boundary zeros and normalize in continuous L2 norm via the trapezoidal rule.
+    // Because psi_0 = psi_{N+1} = 0, the trapezoidal integral over [-L, L] equals
+    // dx * sum_{i=1}^N psi_i^2 = dx * ||z_k||_2^2 = dx, so dividing by sqrt(dx)
+    // yields exact unit trapezoidal L2 norm.
     arma::mat wavefunctions(N_full, n_states, arma::fill::zeros);
     const double inv_sqrt_dx = 1.0 / std::sqrt(dx);
     for (arma::uword k = 0; k < n_states; ++k) {
-        // Since dstevr_ returns unit Euclidean vectors (||z_k||_2 = 1),
-        // continuous L2 normalization is simply scaling by 1 / sqrt(dx)!
         arma::vec psi = z.col(k) * inv_sqrt_dx;
 
         // Deterministic sign convention: positive right-most lobe (matches H_n(x) > 0 for large x)
@@ -124,8 +138,12 @@ FDResult solve_qho_fd(double L, arma::uword N_interior, arma::uword n_states) {
     return {x_full, dx, eigvals, wavefunctions, elapsed_ms};
 }
 
+// LLM-assisted: export grid and normalized wavefunctions to CSV.
 void save_wavefunctions_csv(const FDResult& res, const std::string& path) {
     std::ofstream out(path);
+    if (!out) {
+        throw std::runtime_error("Failed to open " + path);
+    }
     out << std::setprecision(15);
     out << "x";
     for (arma::uword n = 0; n < res.energies.n_elem; ++n) {
@@ -141,6 +159,7 @@ void save_wavefunctions_csv(const FDResult& res, const std::string& path) {
     }
 }
 
+// LLM-assisted: run grid-convergence and timing benchmark over N = 20..2560.
 int main() {
     const double L = 6.0;
     const arma::uword n_states = 4;
@@ -160,20 +179,27 @@ int main() {
     std::cout << std::string(70, '-') << "\n";
 
     std::ofstream conv_csv("../Results/fd_cpp_convergence.csv");
+    if (!conv_csv) {
+        throw std::runtime_error("Failed to open ../Results/fd_cpp_convergence.csv");
+    }
     conv_csv << std::setprecision(15);
-    conv_csv << "N_interior,dx,E0,E1,E2,E3,E0_rel_err,E1_rel_err,E2_rel_err,E3_rel_err,elapsed_ms\n";
+    conv_csv << "N_interior,dx,E0,E1,E2,E3,E0_rel_err,E1_rel_err,E2_rel_err,E3_rel_err,elapsed_ms_mean,elapsed_ms_std\n";
 
     // Warm-up call to avoid cold-start noise
     (void)solve_qho_fd(L, 40, n_states);
 
     for (arma::uword N : grid_sizes) {
-        double total_ms = 0.0;
+        arma::vec times(n_repeats);
         FDResult res;
         for (int r = 0; r < n_repeats; ++r) {
             res = solve_qho_fd(L, N, n_states);
-            total_ms += res.elapsed_ms;
+            times(r) = res.elapsed_ms;
         }
-        const double mean_ms = total_ms / n_repeats;
+        const double mean_ms = arma::mean(times);
+        const double std_ms = arma::stddev(times);
+
+        // Export wavefunctions for every grid size in the convergence study
+        save_wavefunctions_csv(res, "../Results/fd_cpp_psi_N" + std::to_string(N) + ".csv");
 
         std::vector<double> rel_err(n_states);
         for (arma::uword n = 0; n < n_states; ++n) {
@@ -191,13 +217,13 @@ int main() {
         conv_csv << N << "," << res.dx;
         for (arma::uword n = 0; n < n_states; ++n) conv_csv << "," << res.energies(n);
         for (arma::uword n = 0; n < n_states; ++n) conv_csv << "," << rel_err[n];
-        conv_csv << "," << mean_ms << "\n";
+        conv_csv << "," << mean_ms << "," << std_ms << "\n";
     }
 
-    // Export reference N = 400 wavefunctions for plotting/comparison with Python
+    // Export reference N = 400 wavefunctions for wavefunction error plotting
     FDResult rep = solve_qho_fd(L, 400, n_states);
-    save_wavefunctions_csv(rep, "../Results/fd_cpp_wavefunctions.csv");
-    std::cout << "\nSaved Results/fd_cpp_convergence.csv and Results/fd_cpp_wavefunctions.csv\n";
+    save_wavefunctions_csv(rep, "../Results/fd_cpp_psi_N400.csv");
+    std::cout << "\nSaved Results/fd_cpp_convergence.csv and Results/fd_cpp_psi_N*.csv\n";
 
     return 0;
 }
